@@ -36,6 +36,6 @@ services:
       - key: SHOPIFY_APP_URL
         sync: false
       - key: ALLOWED_SHOP_DOMAIN
-        sync: false
+        value: 1nqctp-hd.myshopify.com
       - key: SHOP_PUBLIC_URL
-        sync: false
+        value: https://1nqctp-hd.myshopify.com   # mudar para https://www.rolevo.eu quando o domínio estiver ligado

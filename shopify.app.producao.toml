@@ -1,0 +1,45 @@
+# App de PRODUÇÃO — loja real ROLEVO (1nqctp-hd.myshopify.com), organização ROLEVO.
+# O código é o mesmo da app de teste; muda a app Shopify, o servidor (Render) e a base de dados.
+# Publicar com:  shopify app deploy --config producao
+# (nunca usar `shopify app dev` com este ficheiro: substituiria os URLs pelos de um túnel)
+
+client_id = "a1a3732b522e5a0cdf0ff5474ec3b889"
+name = "ROLEVO Portal Parceiros"
+# PROVISÓRIO: substituir pelo URL do serviço no Render antes do primeiro deploy.
+application_url = "https://example.com"
+embedded = true
+
+[access_scopes]
+# Mínimo necessário (ver docs/SCOPES.md).
+scopes = "read_customers,read_fulfillments,read_orders,write_app_proxy"
+
+[auth]
+redirect_urls = [ "https://example.com/api/auth" ]
+
+[webhooks]
+# Igual à versão da Admin API usada no código (ApiVersion.October26).
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app/uninstalled"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
+
+  # Encomenda processada -> pedido "Para entrega" no parceiro
+  [[webhooks.subscriptions]]
+  topics = [ "fulfillments/create" ]
+  uri = "/webhooks/fulfillments/create"
+
+[build]
+include_config_on_deploy = true
+# Produção: os URLs só mudam por decisão explícita, nunca automaticamente.
+automatically_update_urls_on_dev = false
+
+# Portal dos parceiros: https://<loja>/apps/parceiros -> /proxy/parceiros
+[app_proxy]
+url = "/proxy/parceiros"
+prefix = "apps"
+subpath = "parceiros"

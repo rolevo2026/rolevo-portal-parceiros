@@ -1,0 +1,12 @@
+# PostgreSQL local para desenvolvimento. Credenciais apenas locais.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: rolevo
+      POSTGRES_PASSWORD: rolevo-local-only
+      POSTGRES_DB: rolevo_dev
+    ports: ["5432:5432"]
+    volumes: ["rolevo-pg:/var/lib/postgresql/data"]
+volumes:
+  rolevo-pg:

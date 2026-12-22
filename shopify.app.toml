@@ -1,0 +1,34 @@
+# ROLEVO — Portal de parceiros. Ficheiro de configuração Shopify (CLI).
+# `client_id`, `name` e `application_url` são preenchidos por `shopify app config link`.
+# Este ficheiro NÃO prova que o proxy está ativo: confirmar no admin após `shopify app deploy`.
+client_id = ""
+embedded = true
+
+[access_scopes]
+# Fase 1 — mínimo. Justificação em docs/SCOPES.md.
+#   read_customers: ler o metacampo rolevo.partner_id do cliente autenticado.
+#   write_app_proxy: exigido pela Shopify para apps com [app_proxy] (confirmado na instalação de teste).
+#   read_orders (Fase 2): ler nome e atributo de parceiro da encomenda processada (fulfilled).
+#   read_fulfillments (Fase 2): exigido pela Shopify para o webhook fulfillments/create (só leitura).
+scopes = "read_customers,read_fulfillments,read_orders,write_app_proxy"
+
+[app_proxy]
+url = "/proxy/parceiros"
+prefix = "apps"
+subpath = "parceiros"
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = ["app/uninstalled"]
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
+
+  # Fase 2: encomenda processada -> pedido "Para entrega" no parceiro
+  [[webhooks.subscriptions]]
+  topics = [ "fulfillments/create" ]
+  uri = "/webhooks/fulfillments/create"

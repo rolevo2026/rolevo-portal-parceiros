@@ -1,0 +1,403 @@
+// ROLEVO — Portal de parceiros. Esquema da Fase 1.
+// Regras: IDs internos UUID; nunca emails como chave; shopId em todas as tabelas de negócio;
+// datas em UTC (timestamptz); dinheiro em inteiros (cêntimos) quando existir (Fase 2+).
+// Constraints que o Prisma não exprime (CHECK, append-only, FK compostas) estão na migração SQL.
+
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client" // sem binário nativo; usa o driver adapter `pg`
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Tabela exigida por @shopify/shopify-app-session-storage-prisma (não renomear).
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime? @db.Timestamptz(3)
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime? @db.Timestamptz(3)
+
+  @@index([shop])
+}
+
+model Shop {
+  id            String    @id @default(uuid()) @db.Uuid
+  domain        String    @unique // <loja>.myshopify.com
+  installedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  uninstalledAt DateTime? @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+
+  partners        Partner[]
+  reservations    Reservation[]
+  partnerUsers    PartnerUser[]
+  adminGrants     AdminGrant[]
+  productMappings ProductMapping[]
+  kits            Kit[]
+  auditLogs       AuditLog[]
+}
+
+enum PartnerStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model Partner {
+  id                  String        @id @default(uuid()) @db.Uuid
+  shopId              String        @db.Uuid
+  code                String // valor guardado no metacampo rolevo.partner_id; estável
+  publicName          String
+  status              PartnerStatus @default(ACTIVE)
+  isPublic            Boolean       @default(false) // visível no mapa (Fase 3)
+  acceptsReservations Boolean       @default(false)
+  // Dados públicos
+  addressLine1        String
+  addressLine2        String?
+  postalCode          String
+  city                String
+  countryCode         String        @db.Char(2)
+  latitude            Decimal?      @db.Decimal(9, 6)
+  longitude           Decimal?      @db.Decimal(9, 6)
+  openingHours        Json?
+  publicPhone         String?
+  pickupInstructions  String?
+  // Fase 2: email operacional para notificações (não é lido do Shopify) e stock próprio ROLEVO
+  contactEmail        String?
+  operatedByRolevo    Boolean       @default(false)
+  // Dados internos (nunca expostos no endpoint público)
+  internalNotes       String?
+  createdAt           DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime      @updatedAt @db.Timestamptz(3)
+
+  shop          Shop           @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  users         PartnerUser[]
+  kits          Kit[]
+  reservations  Reservation[]
+  notifications Notification[]
+
+  @@unique([shopId, code])
+  @@unique([id, shopId]) // alvo das FK compostas (impede mistura de lojas)
+  @@index([shopId, status])
+}
+
+enum PartnerUserStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum PartnerUserRole {
+  OPERATOR
+  MANAGER
+}
+
+model PartnerUser {
+  id          String            @id @default(uuid()) @db.Uuid
+  shopId      String            @db.Uuid
+  customerGid String // gid://shopify/Customer/<n>
+  partnerId   String            @db.Uuid
+  status      PartnerUserStatus @default(ACTIVE)
+  role        PartnerUserRole   @default(OPERATOR)
+  createdBy   String // referência do autor (admin/seed), sem email
+  revokedAt   DateTime?         @db.Timestamptz(3)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @db.Timestamptz(3)
+
+  shop    Shop    @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  partner Partner @relation(fields: [partnerId, shopId], references: [id, shopId], onDelete: Restrict)
+
+  // MVP: um cliente pertence a um único parceiro por loja
+  @@unique([shopId, customerGid])
+  @@index([shopId, partnerId])
+}
+
+enum AdminGrantStatus {
+  ACTIVE
+  REVOKED
+}
+
+model AdminGrant {
+  id          String           @id @default(uuid()) @db.Uuid
+  shopId      String           @db.Uuid
+  staffUserId String // `sub` do session token do admin Shopify
+  status      AdminGrantStatus @default(ACTIVE)
+  grantedBy   String
+  revokedAt   DateTime?        @db.Timestamptz(3)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  @@unique([shopId, staffUserId])
+}
+
+model ProductMapping {
+  id         String   @id @default(uuid()) @db.Uuid
+  shopId     String   @db.Uuid
+  productGid String
+  variantGid String
+  kitModel   String
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  @@unique([shopId, variantGid])
+}
+
+enum KitStatus {
+  AVAILABLE
+  HELD
+  RESERVED
+  HANDED_OVER
+  RETURNED_PENDING_INSPECTION
+  UNAVAILABLE
+  IN_TRANSIT
+  RETIRED
+}
+
+enum KitCondition {
+  NEW
+  GOOD
+  WORN
+  DAMAGED
+}
+
+model Kit {
+  id                 String       @id @default(uuid()) @db.Uuid
+  shopId             String       @db.Uuid
+  partnerId          String?      @db.Uuid // null = armazém ROLEVO / sem parceiro
+  model              String
+  serial             String // ID imutável impresso no QR: PP-CCC-NNNNN (ex.: PT-ROL-00001); TEST-* em testes
+  serialNumber       Int? // NNNNN, único na rede (null em kits de teste)
+  label              String?
+  batch              String?
+  componentRevisions Json? // { fecho, roda, molas }
+  status             KitStatus    @default(AVAILABLE)
+  condition          KitCondition @default(NEW)
+  isTest             Boolean      @default(false) // CHECK: isTest <=> serial começa por TEST-
+  createdAt          DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime     @updatedAt @db.Timestamptz(3)
+
+  shop     Shop             @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  // Coerência partner.shopId = kit.shopId garantida por trigger (FK composta opcional não suportada pelo Prisma)
+  partner  Partner?         @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  bindings ReservationKit[]
+
+  @@unique([shopId, serial])
+  @@unique([shopId, serialNumber])
+  @@index([shopId, partnerId, status])
+}
+
+enum ActorType {
+  ADMIN
+  PARTNER_USER
+  SYSTEM
+}
+
+// Append-only: UPDATE/DELETE bloqueados por trigger (ver migração).
+model AuditLog {
+  id            BigInt    @id @default(autoincrement())
+  shopId        String    @db.Uuid
+  occurredAt    DateTime  @default(now()) @db.Timestamptz(3)
+  actorType     ActorType
+  actorRef      String // ID técnico do autor, nunca email
+  action        String
+  resourceType  String
+  resourceId    String
+  before        Json?
+  after         Json?
+  reason        String?
+  correlationId String
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, resourceType, resourceId])
+  @@index([shopId, occurredAt])
+}
+
+// ---------------------------------------------------------------------------------------
+// Fase 2 — operações. Estados de reserva separados dos estados do kit.
+// Regras que o Prisma não exprime (índices parciais, append-only) estão na migração SQL.
+// ---------------------------------------------------------------------------------------
+
+enum ReservationStatus {
+  PENDING_ASSIGNMENT // exceção: sem parceiro válido ou sem stock; a ROLEVO decide
+  READY_FOR_HANDOVER // "Para entrega": kit cativo no parceiro, parceiro notificado
+  HANDED_OVER
+  RETURNED // kit devolvido no canal de entrega; inspeção é do kit
+  CANCELLED
+}
+
+enum ReservationSource {
+  WEBHOOK
+  MANUAL
+}
+
+// Um pedido de entrega = uma unidade de kit de uma linha de encomenda.
+model Reservation {
+  id               String            @id @default(uuid()) @db.Uuid
+  shopId           String            @db.Uuid
+  partnerId        String?           @db.Uuid
+  status           ReservationStatus
+  source           ReservationSource
+  idempotencyKey   String
+  orderName        String // ex.: #1001 (referência mostrada ao parceiro; sem dados pessoais)
+  shopifyOrderGid  String?
+  lineItemRef      String?
+  kitModel         String
+  exceptionReason  String?
+  expectedReturnAt DateTime?         @db.Timestamptz(3)
+  handedOverAt     DateTime?         @db.Timestamptz(3)
+  returnedAt       DateTime?         @db.Timestamptz(3)
+  cancelledAt      DateTime?         @db.Timestamptz(3)
+  cancelReason     String?
+  createdBy        String
+  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
+
+  shop          Shop             @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  partner       Partner?         @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  bindings      ReservationKit[]
+  notifications Notification[]
+
+  @@unique([shopId, idempotencyKey])
+  @@index([shopId, partnerId, status])
+  @@index([shopId, status])
+}
+
+// Ligação reserva <-> kit (histórico completo; só uma ligação ativa por kit e por reserva).
+model ReservationKit {
+  id            String    @id @default(uuid()) @db.Uuid
+  shopId        String    @db.Uuid
+  reservationId String    @db.Uuid
+  kitId         String    @db.Uuid
+  active        Boolean   @default(true)
+  // Preenchidos só enquanto ativa (CHECK na migração). UNIQUE ignora NULL:
+  // => um kit nunca tem duas ligações ativas; uma reserva nunca tem dois kits ativos.
+  activeKitId         String? @unique @db.Uuid
+  activeReservationId String? @unique @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  releasedAt    DateTime? @db.Timestamptz(3)
+
+  reservation Reservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  kit         Kit         @relation(fields: [kitId], references: [id], onDelete: Restrict)
+
+  @@index([shopId, kitId])
+}
+
+// Registo de cada operação de parceiro (entrega, receção, inspeção). A chave de
+// idempotência impede que um duplo clique / refresh / retry repita a operação.
+model PartnerOperation {
+  id             String   @id @default(uuid()) @db.Uuid
+  shopId         String   @db.Uuid
+  partnerId      String   @db.Uuid
+  kind           String // HANDOVER | RETURN_RECEIVED | INSPECTION_OK | INSPECTION_NOK
+  idempotencyKey String
+  reservationId  String?  @db.Uuid
+  kitId          String   @db.Uuid
+  actorRef       String
+  reason         String?
+  occurredAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([shopId, idempotencyKey])
+  @@index([shopId, partnerId, occurredAt])
+}
+
+// Movimentos de stock append-only (trigger). Correções = novos movimentos.
+model StockMovement {
+  id            BigInt     @id @default(autoincrement())
+  shopId        String     @db.Uuid
+  kitId         String     @db.Uuid
+  fromStatus    KitStatus?
+  toStatus      KitStatus
+  fromPartnerId String?    @db.Uuid
+  toPartnerId   String?    @db.Uuid
+  reservationId String?    @db.Uuid
+  reason        String
+  actorType     ActorType
+  actorRef      String
+  correlationId String
+  occurredAt    DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@index([shopId, kitId])
+  @@index([shopId, toPartnerId, occurredAt])
+  @@index([shopId, fromPartnerId, occurredAt])
+}
+
+enum NotificationChannel {
+  EMAIL
+  PORTAL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+// Fila de saída: criada na mesma transação da operação; envio feito depois (com reenvio).
+model Notification {
+  id            String              @id @default(uuid()) @db.Uuid
+  shopId        String              @db.Uuid
+  partnerId     String              @db.Uuid
+  reservationId String?             @db.Uuid
+  channel       NotificationChannel
+  type          String
+  title         String
+  body          String
+  dedupeKey     String
+  status        NotificationStatus  @default(PENDING)
+  attempts      Int                 @default(0)
+  lastError     String?
+  nextAttemptAt DateTime            @default(now()) @db.Timestamptz(3)
+  sentAt        DateTime?           @db.Timestamptz(3)
+  readAt        DateTime?           @db.Timestamptz(3)
+  createdAt     DateTime            @default(now()) @db.Timestamptz(3)
+
+  partner     Partner      @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  reservation Reservation? @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+
+  @@unique([shopId, dedupeKey])
+  @@index([channel, status, nextAttemptAt])
+  @@index([shopId, partnerId, channel, createdAt])
+}
+
+enum WebhookStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+// Receção de webhooks: idempotência por webhookId; sem guardar o payload (tem dados pessoais).
+model WebhookReceipt {
+  id          String        @id @default(uuid()) @db.Uuid
+  shopDomain  String
+  webhookId   String        @unique
+  topic       String
+  status      WebhookStatus @default(RECEIVED)
+  attempts    Int           @default(0)
+  error       String?
+  receivedAt  DateTime      @default(now()) @db.Timestamptz(3)
+  processedAt DateTime?     @db.Timestamptz(3)
+
+  @@index([status, receivedAt])
+}

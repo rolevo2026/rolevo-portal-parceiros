@@ -1,0 +1,45 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "486c2981b1d4ebeaa5db8f77199c437b"
+name = "ROLEVOPortalParceiros(teste)"
+# Provisório: substituído pelo URL do túnel em `shopify app dev` (Update URLs: Yes)
+# e pelo URL do servidor no deploy definitivo.
+application_url = "https://example.com"
+embedded = true
+
+[webhooks]
+# Igual à versão da Admin API usada no código (ApiVersion.October26).
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = ["app/uninstalled"]
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
+
+  # Fase 2: encomenda processada -> pedido "Para entrega" no parceiro
+  [[webhooks.subscriptions]]
+  topics = [ "fulfillments/create" ]
+  uri = "/webhooks/fulfillments/create"
+
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+# Fase 1 — mínimo (ver docs/SCOPES.md).
+# write_app_proxy: exigido pela Shopify para apps com [app_proxy] (confirmado na instalação).
+scopes = "read_customers,read_fulfillments,read_orders,write_app_proxy"
+
+[auth]
+redirect_urls = [ "https://example.com/api/auth" ]
+
+[build]
+include_config_on_deploy = true
+automatically_update_urls_on_dev = true
+
+# Portal dos parceiros: https://<loja>/apps/parceiros -> /proxy/parceiros
+# Confirmar o prefixo/subpath efetivos no admin depois do arranque.
+[app_proxy]
+url = "/proxy/parceiros"
+prefix = "apps"
+subpath = "parceiros"

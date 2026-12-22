@@ -34,7 +34,6 @@ scopes = "read_customers,read_fulfillments,read_orders,write_app_proxy"
 redirect_urls = [ "https://example.com/api/auth" ]
 
 [build]
-include_config_on_deploy = true
 automatically_update_urls_on_dev = true
 
 # Portal dos parceiros: https://<loja>/apps/parceiros -> /proxy/parceiros

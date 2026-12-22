@@ -34,7 +34,6 @@ api_version = "2026-10"
   uri = "/webhooks/fulfillments/create"
 
 [build]
-include_config_on_deploy = true
 # Produção: os URLs só mudam por decisão explícita, nunca automaticamente.
 automatically_update_urls_on_dev = false
 

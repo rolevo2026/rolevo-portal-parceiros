@@ -8,7 +8,7 @@ services:
     plan: starter            # sempre ligado (webhooks e portal); o plano gratuito adormece
     branch: main
     autoDeploy: true
-    buildCommand: npm ci && npx prisma generate && npm run build
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build   # --include=dev: o vite é necessário para compilar
     # Migrações aplicadas no arranque, antes de aceitar pedidos.
     startCommand: npx prisma migrate deploy && npm run start
     healthCheckPath: /healthz

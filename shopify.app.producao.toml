@@ -5,8 +5,8 @@
 
 client_id = "a1a3732b522e5a0cdf0ff5474ec3b889"
 name = "ROLEVO Portal Parceiros"
-# PROVISÓRIO: substituir pelo URL do serviço no Render antes do primeiro deploy.
-application_url = "https://example.com"
+# Serviço Render (Frankfurt, Starter).
+application_url = "https://rolevo-portal-parceiros.onrender.com"
 embedded = true
 
 [access_scopes]
@@ -14,7 +14,7 @@ embedded = true
 scopes = "read_customers,read_fulfillments,read_orders,write_app_proxy"
 
 [auth]
-redirect_urls = [ "https://example.com/api/auth" ]
+redirect_urls = [ "https://rolevo-portal-parceiros.onrender.com/api/auth" ]
 
 [webhooks]
 # Igual à versão da Admin API usada no código (ApiVersion.October26).

@@ -1,0 +1,37 @@
+{%- comment -%}
+  ROLEVO — escolha da entrega no carrinho: DPD ou levantamento num parceiro ROLEVO.
+  A escolha troca a variante "Entrega" dos kits no carrinho (cada variante tem o seu perfil de envio,
+  por isso o checkout só mostra as tarifas dessa escolha) e grava na encomenda:
+    rolevo_entrega = dpd | parceiro ; rolevo_parceiro = código do ponto (ex.: PT-ROL-0001)
+{%- endcomment -%}
+<div
+  class="rolevo-entrega"
+  data-rolevo-entrega
+  data-option-name="{{ block.settings.option_name | escape }}"
+  data-value-dpd="{{ block.settings.value_dpd | escape }}"
+  data-value-partner="{{ block.settings.value_partner | escape }}"
+  data-points-url="/apps/parceiros/pontos.json"
+  data-block-checkout="{{ block.settings.block_checkout }}"
+  {{ block.shopify_attributes }}
+>
+  <h2 class="rolevo-entrega__title">{{ block.settings.heading | escape }}</h2>
+  <p class="rolevo-entrega__status" data-status>{{ 'rolevo.loading' | t }}</p>
+  <noscript>Ative o JavaScript para escolher a forma de entrega.</noscript>
+</div>
+{{ 'rolevo-entrega.css' | asset_url | stylesheet_tag }}
+<script src="{{ 'rolevo-entrega.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "ROLEVO — Entrega",
+  "target": "section",
+  "enabled_on": { "templates": ["cart"] },
+  "settings": [
+    { "type": "text", "id": "heading", "label": "Título", "default": "Como quer receber o kit?" },
+    { "type": "text", "id": "option_name", "label": "Nome da opção de variante", "default": "Entrega" },
+    { "type": "text", "id": "value_dpd", "label": "Valor da variante DPD", "default": "Envio DPD" },
+    { "type": "text", "id": "value_partner", "label": "Valor da variante parceiro", "default": "Levantamento em parceiro ROLEVO" },
+    { "type": "checkbox", "id": "block_checkout", "label": "Impedir o checkout sem escolha feita", "default": true }
+  ]
+}
+{% endschema %}

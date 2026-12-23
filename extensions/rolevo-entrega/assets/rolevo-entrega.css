@@ -1,0 +1,17 @@
+.rolevo-entrega{border:1px solid rgba(0,0,0,.15);border-radius:8px;padding:16px;margin:16px 0;font-size:15px}
+.rolevo-entrega__title{margin:0 0 10px;font-size:1.15em}
+.rolevo-entrega fieldset{border:0;margin:0;padding:0}
+.rolevo-entrega__opt{display:flex;gap:8px;align-items:flex-start;margin:8px 0;cursor:pointer}
+.rolevo-entrega__opt small{display:block;opacity:.75}
+.rolevo-entrega__partners{margin-top:12px;padding-top:12px;border-top:1px solid rgba(0,0,0,.1)}
+.rolevo-entrega__search{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.rolevo-entrega__search input{padding:8px;min-width:160px}
+.rolevo-entrega__list{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+.rolevo-entrega__list li{border:1px solid rgba(0,0,0,.12);border-radius:6px;padding:10px;margin:6px 0}
+.rolevo-entrega__list li[aria-current="true"]{border-color:#2e7d32;background:#f1f8f1}
+.rolevo-entrega__list button{margin-top:6px;padding:6px 12px;cursor:pointer}
+.rolevo-entrega__list button[disabled]{cursor:not-allowed;opacity:.6}
+.rolevo-entrega__msg{margin:10px 0 0;padding:8px;border-radius:6px;background:#fff4e5}
+.rolevo-entrega__msg--ok{background:#edf7ed}
+.rolevo-entrega__msg--err{background:#fdeeee}
+.rolevo-entrega__sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

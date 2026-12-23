@@ -8,6 +8,7 @@ import { handoverAction, returnsAction } from "../../app/portal/actions.server";
 import { renderOrderDetail, renderOrders, renderReturns } from "../../app/portal/pages.server";
 import { handlePortal, type PortalDeps } from "../../app/portal/portal.server";
 import { processFulfillmentWebhook } from "../../app/lib/fulfillment.server";
+import { listPublicPoints } from "../../app/lib/public-points.server";
 import { testDb, uniqueShop } from "../helpers/db";
 import { authenticateWith, installSession, signedProxyRequest } from "../helpers/proxy";
 
@@ -170,8 +171,33 @@ describe("webhook fulfillments/create", () => {
     expect(await db.reservation.count({ where: { shopId, idempotencyKey: { startsWith: "fulfillment:9003" } } })).toBe(0);
   });
 
+  it("entrega DPD escolhida no carrinho => não cria pedido de parceiro", async () => {
+    const payload = { id: 9010, order_id: 80, line_items: [{ id: 7, variant_id: 500, quantity: 1 }] };
+    const r = await processFulfillmentWebhook(db, { shopDomain: SHOP, webhookId: "wh-dpd", topic: "t", payload, graphql: gql([{ key: "rolevo_entrega", value: "dpd" }]) });
+    expect(r).toBe("ignored");
+    expect(await db.reservation.count({ where: { shopId, idempotencyKey: { startsWith: "fulfillment:9010" } } })).toBe(0);
+  });
+
   it("loja não autorizada é ignorada", async () => {
     const r = await processFulfillmentWebhook(db, { shopDomain: "outra.myshopify.com", webhookId: "wh-4", topic: "t", payload: {}, graphql: undefined });
     expect(r).toBe("ignored");
+  });
+});
+
+describe("pontos públicos do seletor de entrega", () => {
+  it("só parceiros ativos, públicos e que aceitam pedidos; sem dados internos; indica stock", async () => {
+    const base = { shopId, addressLine1: "Rua X", postalCode: "1000-001", city: "Lisboa", countryCode: "PT" };
+    const pub = await db.partner.create({ data: { ...base, code: "PT-PUB-0001", publicName: "Ponto Público", isPublic: true, acceptsReservations: true, internalNotes: "segredo", contactEmail: "p@x.pt" } });
+    await db.partner.create({ data: { ...base, code: "PT-PRV-0001", publicName: "Privado", isPublic: false, acceptsReservations: true } });
+    await db.partner.create({ data: { ...base, code: "PT-SUS-0001", publicName: "Suspenso", isPublic: true, acceptsReservations: true, status: "SUSPENDED" } });
+    let pts = await listPublicPoints(db, shopId);
+    expect(pts.map((p) => p.code)).toEqual(["PT-PUB-0001"]);
+    expect(pts[0].hasStock).toBe(false);
+    const text = JSON.stringify(pts);
+    expect(text).not.toContain("segredo");
+    expect(text).not.toContain("p@x.pt");
+    await db.kit.create({ data: { shopId, serial: "PT-PUB-99901", serialNumber: 99901, model: "M", partnerId: pub.id } });
+    pts = await listPublicPoints(db, shopId);
+    expect(pts[0].hasStock).toBe(true);
   });
 });

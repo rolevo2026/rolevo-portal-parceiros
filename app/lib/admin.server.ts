@@ -94,6 +94,8 @@ export const partnerInputSchema = z.object({
     z.string().trim().toLowerCase().email("email de contacto inválido").max(200).optional(),
   ),
   operatedByRolevo: z.preprocess((v) => v === "on" || v === "true" || v === true, z.boolean()).optional(),
+  /** Ponto de levantamento visível no seletor do carrinho (isPublic + acceptsReservations). */
+  pickupPoint: z.preprocess((v) => v === "on" || v === "true" || v === true, z.boolean()).optional(),
 });
 
 const updatePartnerSchema = partnerInputSchema.omit({ code: true }).extend({ partnerId: z.string().uuid(), reason: z.string().trim().min(3).max(500) });
@@ -107,8 +109,9 @@ export async function updatePartner(db: PrismaClient, actor: AdminActor, input: 
   return db.$transaction(async (tx) => {
     const p = await tx.partner.findFirst({ where: { id: partnerId, shopId: actor.shopId } });
     if (!p) throw new AdminInputError(["parceiro inexistente"]);
+    const { pickupPoint, ...rest } = data;
     const normalized = {
-      ...data,
+      ...rest,
       addressLine2: data.addressLine2 ?? null,
       latitude: data.latitude ?? null,
       longitude: data.longitude ?? null,
@@ -117,6 +120,8 @@ export async function updatePartner(db: PrismaClient, actor: AdminActor, input: 
       internalNotes: data.internalNotes ?? null,
       contactEmail: data.contactEmail ?? null,
       operatedByRolevo: data.operatedByRolevo ?? false,
+      isPublic: pickupPoint ?? false,
+      acceptsReservations: pickupPoint ?? false,
     };
     const updated = await tx.partner.update({ where: { id: p.id }, data: normalized });
     await audit(tx, actor, "partner.updated", "Partner", p.id, null, { fields: Object.keys(data) }, reason);
@@ -172,7 +177,10 @@ export async function createPartner(db: PrismaClient, actor: AdminActor, input: 
     throw new AdminInputError(["coordenadas: indicar latitude e longitude, ou nenhuma"]);
   }
   return db.$transaction(async (tx) => {
-    const p = await tx.partner.create({ data: { ...data, shopId: actor.shopId, status: "ACTIVE" } });
+    const { pickupPoint, ...fields } = data;
+    const p = await tx.partner.create({
+      data: { ...fields, isPublic: pickupPoint ?? false, acceptsReservations: pickupPoint ?? false, shopId: actor.shopId, status: "ACTIVE" },
+    });
     await audit(tx, actor, "partner.created", "Partner", p.id, null, { code: p.code, publicName: p.publicName });
     return p;
   });

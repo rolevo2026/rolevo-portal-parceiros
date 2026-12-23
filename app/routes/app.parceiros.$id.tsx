@@ -64,6 +64,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         internalNotes: partner.internalNotes ?? "", contactEmail: partner.contactEmail ?? "",
       },
       operatedByRolevo: partner.operatedByRolevo,
+      pickupPoint: partner.isPublic && partner.acceptsReservations,
     },
     users: partner.users.map((u) => ({
       id: u.id, customerGid: u.customerGid, role: u.role, status: u.status,
@@ -133,6 +134,7 @@ export default function Parceiro() {
               required={["publicName", "addressLine1", "postalCode", "city", "countryCode"].includes(k)} /></label></p>
           ))}
           <p><label><input type="checkbox" name="operatedByRolevo" defaultChecked={partner.operatedByRolevo} /> Stock próprio ROLEVO</label></p>
+          <p><label><input type="checkbox" name="pickupPoint" defaultChecked={partner.pickupPoint} /> Ponto de levantamento visível no carrinho da loja</label></p>
           <p><label>Motivo da alteração * <input name="reason" required minLength={3} maxLength={500} /></label></p>
           <button type="submit">Guardar dados</button>
         </Form>

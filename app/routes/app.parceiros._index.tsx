@@ -83,6 +83,7 @@ export default function Parceiros() {
             </p>
           ))}
           <p><label><input type="checkbox" name="operatedByRolevo" /> Stock próprio ROLEVO (ex.: PT-ROL)</label></p>
+          <p><label><input type="checkbox" name="pickupPoint" defaultChecked /> Ponto de levantamento visível no carrinho da loja</label></p>
           <button type="submit">Criar parceiro</button>
         </Form>
         <s-paragraph>O parceiro é criado ativo mas não público nem a aceitar reservas (ativação na Fase 3).</s-paragraph>

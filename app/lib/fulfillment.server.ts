@@ -9,6 +9,8 @@ import { log } from "./logger.server";
 import { createReservation } from "./ops.server";
 
 export const PARTNER_ATTRIBUTE_KEY = "rolevo_parceiro";
+/** "parceiro" ou "dpd", definido pelo seletor de entrega do carrinho. */
+export const DELIVERY_ATTRIBUTE_KEY = "rolevo_entrega";
 
 type Graphql = (q: string, o?: { variables?: Record<string, unknown> }) => Promise<Response>;
 
@@ -72,6 +74,12 @@ export async function processFulfillmentWebhook(
       customAttributes: { key: string; value: string | null }[];
       customer: { displayName: string | null } | null;
     };
+    // Entrega DPD escolhida no carrinho: não é um pedido de parceiro.
+    const mode = order.customAttributes.find((a) => a.key === DELIVERY_ATTRIBUTE_KEY)?.value?.trim().toLowerCase() ?? "";
+    if (mode === "dpd") {
+      await finish("IGNORED");
+      return "ignored";
+    }
     const raw = order.customAttributes.find((a) => a.key === PARTNER_ATTRIBUTE_KEY)?.value?.trim().toUpperCase() ?? "";
     const partnerCode = /^[A-Z0-9][A-Z0-9-]{2,39}$/.test(raw) ? raw : null;
 

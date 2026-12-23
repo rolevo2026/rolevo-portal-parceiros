@@ -1,10 +1,10 @@
-import type { PrismaClient } from "@prisma/client";
+import type { KitStatus, PrismaClient } from "@prisma/client";
 import { formatLisbon, KIT_CONDITION_PT, KIT_STATUS_PT, MOVEMENT_ACTOR_PT } from "../lib/labels";
 import { html, raw, type RawHtml } from "../lib/liquid-safe";
 import type { PartnerContext } from "../lib/partner-auth.server";
 import {
-  KIT_PAGE_SIZE, KIT_STATUSES, kitQuerySchema, partnerHistory, partnerKits, partnerOrder, partnerOrders,
-  partnerReturnsQueue,
+  KIT_PAGE_SIZE, kitQuerySchema, partnerHistory, partnerKits, partnerNavCounts, partnerOrder, partnerOrders,
+  partnerReturnsQueue, partnerSummary,
 } from "../lib/partner-data.server";
 import { flash, formGuard, layout, type PortalDeps } from "./portal.server";
 
@@ -12,154 +12,195 @@ const QR_SCRIPT = (p: string) => raw(`<script src="${p}/assets/qr.js" defer></sc
 
 /** Campo de kit com botão "Ler QR" (câmara). O valor pode ser o ID, o URL do QR ou texto lido. */
 function kitInput(id: string, required = true): RawHtml {
-  return html`<label>Kit (QR ou código) <input type="text" name="kit" id="${id}"${raw(required ? " required" : "")} maxlength="300"
-      autocomplete="off" placeholder="PT-ROL-00001"></label>
-    <button type="button" data-qr-target="${id}">Ler QR</button>`;
+  return html`<label class="sr" for="${id}">Kit (QR ou código)</label>
+    <div class="inline"><input type="text" name="kit" id="${id}"${raw(required ? " required" : "")} maxlength="300"
+      autocomplete="off" placeholder="Código do kit, ex.: PT-ROL-00001">
+    <button type="button" class="btn ghost" data-qr-target="${id}">📷 Ler QR</button></div>`;
 }
 
-const customer = (name: string | null) => name ?? "—";
+const customer = (name: string | null) => name ?? "Cliente sem nome";
+
+function initials(name: string | null): string {
+  if (!name) return "?";
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0]?.[0] ?? "";
+  const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
+  return (first + last).toUpperCase() || "?";
+}
+
+const STATUS_TONE: Partial<Record<KitStatus, string>> = {
+  AVAILABLE: "p-ok",
+  RESERVED: "p-info",
+  HANDED_OVER: "p-mute",
+  RETURN_RECEIVED: "p-warn",
+  RETURNED_PENDING_INSPECTION: "p-warn",
+  UNAVAILABLE: "p-bad",
+  RETIRED: "p-bad",
+};
+const statusPill = (s: KitStatus) => html`<span class="pill ${STATUS_TONE[s] ?? "p-mute"}">${KIT_STATUS_PT[s]}</span>`;
+
+const empty = (text: string) => html`<div class="empty">${text}</div>`;
 
 // --- Pedidos para entrega (página inicial do portal) --------------------------------------------
 
 export async function renderOrders(db: PrismaClient, ctx: PartnerContext, url: URL): Promise<RawHtml> {
-  const { ready, delivered } = await partnerOrders(db, ctx);
+  const [{ ready, delivered }, counts] = await Promise.all([partnerOrders(db, ctx), partnerNavCounts(db, ctx)]);
   const p = ctx.pathPrefix;
-  const readyRows = ready.length
-    ? ready.map(
-        (r) => html`<tr><td><a href="${p}/pedidos/${r.id}">${r.orderName}</a></td><td><strong>${customer(r.customerName)}</strong></td>
-          <td>${r.kitModel}</td><td>${r.bindings[0]?.kit.serial ?? "—"}</td><td>${formatLisbon(r.createdAt)}</td>
-          <td><a href="${p}/pedidos/${r.id}">Entregar</a></td></tr>`,
-      )
-    : [html`<tr><td colspan="6">Sem pedidos para entrega.</td></tr>`];
+  const readyCards = ready.length
+    ? html`<div class="grid">${ready.map(
+        (r) => html`<article class="card"><div class="row">
+          <span class="av" aria-hidden="true">${initials(r.customerName)}</span>
+          <div class="grow"><div class="who">${customer(r.customerName)}</div>
+            <div class="meta">Encomenda <strong>${r.orderName}</strong> · ${r.kitModel} · pedido ${formatLisbon(r.createdAt)}</div>
+            <div class="meta">Kit <span class="kit mono">${r.bindings[0]?.kit.serial ?? "—"}</span></div></div>
+          <a class="btn" href="${p}/pedidos/${r.id}">Entregar →</a></div></article>`,
+      )}</div>`
+    : empty("Sem pedidos para entrega. Quando um cliente escolher este ponto, o pedido aparece aqui e recebe um email.");
   const doneRows = delivered.length
-    ? delivered.map(
-        (r) => html`<tr><td>${r.orderName}</td><td>${customer(r.customerName)}</td><td>${r.handedOverAt ? formatLisbon(r.handedOverAt) : ""}</td>
-          <td>${r.expectedReturnAt ? formatLisbon(r.expectedReturnAt) : "—"}</td><td>${r.status === "RETURNED" ? "Devolvido" : "Com o cliente"}</td></tr>`,
-      )
-    : [html`<tr><td colspan="5">Sem entregas nos últimos 30 dias.</td></tr>`];
+    ? html`<div class="grid">${delivered.map(
+        (r) => html`<div class="card"><div class="row"><div class="grow"><strong>${customer(r.customerName)}</strong>
+          <div class="meta">${r.orderName} · entregue ${r.handedOverAt ? formatLisbon(r.handedOverAt) : ""}${r.expectedReturnAt ? html` · devolução prevista ${formatLisbon(r.expectedReturnAt)}` : ""}</div></div>
+          ${r.status === "RETURNED" ? html`<span class="pill p-ok">Devolvido</span>` : html`<span class="pill p-info">Com o cliente</span>`}</div></div>`,
+      )}</div>`
+    : empty("Sem entregas nos últimos 30 dias.");
   return layout(
     ctx,
     "Pedidos para entrega",
     html`${flash(url)}
-      <p>Encomendas da loja ROLEVO com levantamento neste ponto. Confirme o nome do cliente antes de entregar.</p>
-      <table><thead><tr><th>Encomenda</th><th>Cliente</th><th>Modelo</th><th>Kit</th><th>Pedido em</th><th></th></tr></thead>
-      <tbody>${readyRows}</tbody></table>
-      <h2>Entregues (últimos 30 dias)</h2>
-      <table><thead><tr><th>Encomenda</th><th>Cliente</th><th>Entregue em</th><th>Devolução prevista</th><th>Situação</th></tr></thead>
-      <tbody>${doneRows}</tbody></table>`,
+      <div class="kpis">
+        <div class="kpi hot"><span>Por entregar</span><b>${counts.pedidos}</b></div>
+        <a class="kpi" href="${p}/devolucoes"><span>Com clientes</span><b>${counts.comClientes}</b></a>
+        <a class="kpi" href="${p}/devolucoes"><span>Devoluções a tratar</span><b>${counts.devolucoes}</b></a>
+      </div>
+      <h2>Por entregar <span class="cnt">${ready.length}</span></h2>
+      ${readyCards}
+      <h2>Entregues nos últimos 30 dias <span class="cnt">${delivered.length}</span></h2>
+      ${doneRows}`,
+    { tab: "pedidos", counts, subtitle: "Encomendas com levantamento neste ponto. Confirme o nome do cliente antes de entregar." },
   );
 }
 
 export async function renderOrderDetail(db: PrismaClient, ctx: PartnerContext, url: URL, id: string, deps: PortalDeps): Promise<RawHtml | null> {
   const r = await partnerOrder(db, ctx, id);
   if (!r) return null;
+  const counts = await partnerNavCounts(db, ctx);
   const p = ctx.pathPrefix;
   const reserved = r.bindings[0]?.kit.serial;
+  const head = html`<div class="row"><span class="av" aria-hidden="true">${initials(r.customerName)}</span>
+    <div class="grow"><div class="who">${customer(r.customerName)}</div>
+    <div class="meta">Encomenda <strong>${r.orderName}</strong> · ${r.kitModel}${r.expectedReturnAt ? html` · devolução prevista ${formatLisbon(r.expectedReturnAt)}` : ""}</div></div></div>`;
   const body =
     r.status === "READY_FOR_HANDOVER"
-      ? html`<form class="op" method="post" action="${p}/pedidos/${r.id}">
+      ? html`<form method="post" action="${p}/pedidos/${r.id}">
           ${formGuard(deps, ctx, `entrega:${r.id}`)}
-          <p>Antes de entregar, confirme que a pessoa é <strong>${customer(r.customerName)}</strong>
-             e que indica a encomenda <strong>${r.orderName}</strong>.</p>
-          <p><button type="submit">Confirmar entrega do kit ${reserved ?? ""}</button></p>
+          <ol class="check">
+            <li><b>1</b><span>Confirme que a pessoa é <strong>${customer(r.customerName)}</strong> e que indica a encomenda <strong>${r.orderName}</strong>.</span></li>
+            <li><b>2</b><span>Verifique com o cliente que o kit <span class="kit mono">${reserved ?? "—"}</span> está completo.</span></li>
+            <li><b>3</b><span>Entregue o kit e confirme abaixo.</span></li>
+          </ol>
+          <button type="submit" class="btn big ok">✓ Confirmar entrega</button>
           <details><summary>Vai entregar outro kit do mesmo modelo?</summary>
-            <p>Leia o QR (ou escreva o código) do kit que vai entregar. O kit indicado acima volta a ficar disponível.</p>
+            <p class="meta">Leia o QR (ou escreva o código) do kit que vai entregar. O kit ${reserved ?? ""} volta a ficar disponível.</p>
             ${kitInput("kit-entrega", false)}
           </details>
         </form>${QR_SCRIPT(p)}`
-      : html`<div class="msg">Estado: ${r.status === "HANDED_OVER" ? "Entregue ao cliente" : r.status === "RETURNED" ? "Devolvido" : r.status === "CANCELLED" ? "Cancelado" : "Indisponível"}.</div>`;
+      : html`<p><span class="pill ${r.status === "HANDED_OVER" ? "p-info" : r.status === "RETURNED" ? "p-ok" : "p-mute"}">${
+          r.status === "HANDED_OVER" ? "Entregue ao cliente" : r.status === "RETURNED" ? "Devolvido" : r.status === "CANCELLED" ? "Cancelado" : "Indisponível"
+        }</span></p>`;
   return layout(
     ctx,
     `Encomenda ${r.orderName}`,
-    html`${flash(url)}
-      <p>Cliente: <strong>${customer(r.customerName)}</strong> · Modelo: <strong>${r.kitModel}</strong> · Kit: <strong>${reserved ?? "—"}</strong>
-      ${r.expectedReturnAt ? html` · Devolução prevista: <strong>${formatLisbon(r.expectedReturnAt)}</strong>` : ""}</p>
-      ${body}
-      <p><a href="${p}/pedidos">Voltar aos pedidos</a></p>`,
+    html`${flash(url)}<section class="card hero">${head}${body}</section>
+      <p><a class="btn ghost" href="${p}/pedidos">← Voltar aos pedidos</a></p>`,
+    { tab: "pedidos", counts },
   );
 }
 
 // --- Devoluções: Recebido -> Em validação -> Disponível | Não conforme -------------------------------
 
-function kitButton(deps: PortalDeps, ctx: PartnerContext, intent: string, serial: string, label: string, extra: RawHtml = raw("")): RawHtml {
-  return html`<form method="post" action="${ctx.pathPrefix}/devolucoes" style="display:inline">
+function kitButton(deps: PortalDeps, ctx: PartnerContext, intent: string, serial: string, label: string, cls = "btn", extra: RawHtml = raw("")): RawHtml {
+  return html`<form method="post" action="${ctx.pathPrefix}/devolucoes" class="inline">
     ${formGuard(deps, ctx, "devolucoes")}<input type="hidden" name="intent" value="${intent}">
-    <input type="hidden" name="kit" value="${serial}">${extra}<button type="submit">${label}</button></form>`;
+    <input type="hidden" name="kit" value="${serial}">${extra}<button type="submit" class="${cls}">${label}</button></form>`;
 }
 
 export async function renderReturns(db: PrismaClient, ctx: PartnerContext, url: URL, deps: PortalDeps): Promise<RawHtml> {
-  const { withCustomer, received, validating } = await partnerReturnsQueue(db, ctx);
+  const [{ withCustomer, received, validating }, counts] = await Promise.all([partnerReturnsQueue(db, ctx), partnerNavCounts(db, ctx)]);
   const p = ctx.pathPrefix;
 
-  const customerRows = withCustomer.length
-    ? withCustomer.map((r) => {
+  const customerCards = withCustomer.length
+    ? html`<div class="grid">${withCustomer.map((r) => {
         const serial = r.bindings[0]?.kit.serial;
-        return html`<tr><td>${r.orderName}</td><td>${customer(r.customerName)}</td><td>${serial ?? "—"}</td>
-          <td>${r.handedOverAt ? formatLisbon(r.handedOverAt) : ""}</td><td>${r.expectedReturnAt ? formatLisbon(r.expectedReturnAt) : "—"}</td>
-          <td>${serial ? kitButton(deps, ctx, "devolucao", serial, "Recebido") : ""}</td></tr>`;
-      })
-    : [html`<tr><td colspan="6">Nenhum kit com clientes.</td></tr>`];
+        return html`<article class="card"><div class="who">${customer(r.customerName)}</div>
+          <div class="meta">${r.orderName} · kit <span class="kit mono">${serial ?? "—"}</span></div>
+          <div class="meta">Entregue ${r.handedOverAt ? formatLisbon(r.handedOverAt) : "—"}${r.expectedReturnAt ? html` · prevista ${formatLisbon(r.expectedReturnAt)}` : ""}</div>
+          ${serial ? html`<p>${kitButton(deps, ctx, "devolucao", serial, "Recebido")}</p>` : ""}</article>`;
+      })}</div>`
+    : empty("Nenhum kit com clientes.");
 
-  const receivedRows = received.length
-    ? received.map(
-        (k) => html`<tr><td>${k.serial}</td><td>${k.model}</td><td>${formatLisbon(k.updatedAt)}</td>
-          <td>${kitButton(deps, ctx, "validar", k.serial, "Iniciar validação")}</td></tr>`,
-      )
-    : [html`<tr><td colspan="4">Nenhum kit recebido por validar.</td></tr>`];
+  const receivedCards = received.length
+    ? html`<div class="grid">${received.map(
+        (k) => html`<article class="card"><div class="row"><span class="kit mono">${k.serial}</span>${statusPill(k.status)}</div>
+          <div class="meta">${k.model} · recebido ${formatLisbon(k.updatedAt)}</div>
+          <p>${kitButton(deps, ctx, "validar", k.serial, "Iniciar validação")}</p></article>`,
+      )}</div>`
+    : empty("Nenhum kit recebido por validar.");
 
-  const validatingRows = validating.length
-    ? validating.map(
-        (k) => html`<tr><td>${k.serial}</td><td>${k.model}</td><td>${formatLisbon(k.updatedAt)}</td><td>
-          ${kitButton(deps, ctx, "inspecao", k.serial, "Tudo OK — repor em stock", raw('<input type="hidden" name="resultado" value="OK">'))}
-          ${kitButton(
-            deps,
-            ctx,
-            "inspecao",
-            k.serial,
-            "Não conforme",
-            raw('<input type="hidden" name="resultado" value="NOK"><input type="text" name="motivo" required minlength="3" maxlength="500" placeholder="O que está mal? (obrigatório)"> '),
-          )}</td></tr>`,
-      )
-    : [html`<tr><td colspan="4">Nenhum kit em validação.</td></tr>`];
+  const validatingCards = validating.length
+    ? html`<div class="grid">${validating.map(
+        (k) => html`<article class="card"><div class="row"><span class="kit mono">${k.serial}</span>${statusPill(k.status)}</div>
+          <div class="meta">${k.model} · desde ${formatLisbon(k.updatedAt)}</div>
+          <p>${kitButton(deps, ctx, "inspecao", k.serial, "✓ Tudo OK — repor em stock", "btn ok", raw('<input type="hidden" name="resultado" value="OK">'))}</p>
+          <details><summary>Não conforme?</summary>
+            ${kitButton(deps, ctx, "inspecao", k.serial, "Não conforme", "btn bad",
+              raw('<input type="hidden" name="resultado" value="NOK"><input type="text" name="motivo" required minlength="3" maxlength="500" placeholder="O que está mal? (obrigatório)">'))}
+          </details></article>`,
+      )}</div>`
+    : empty("Nenhum kit em validação.");
 
   return layout(
     ctx,
     "Devoluções",
     html`${flash(url)}
-      <p>1. <strong>Recebido</strong> → 2. <strong>Em validação</strong> → 3. <strong>Disponível</strong> (tudo OK) ou <strong>Não conforme</strong>.
-         Só pode receber kits entregues por este ponto.</p>
-      <h2>Com clientes (${withCustomer.length})</h2>
-      <table><thead><tr><th>Encomenda</th><th>Cliente</th><th>Kit</th><th>Entregue em</th><th>Devolução prevista</th><th></th></tr></thead>
-      <tbody>${customerRows}</tbody></table>
-      <form class="op" method="post" action="${p}/devolucoes">
-        ${formGuard(deps, ctx, "devolucoes")}<input type="hidden" name="intent" value="devolucao">
-        <p>Ou registe a receção lendo o QR do kit:</p>
-        ${kitInput("kit-devolucao")}
-        <p><button type="submit">Recebido</button></p>
-      </form>${QR_SCRIPT(p)}
-      <h2>1. Recebidos — por validar (${received.length})</h2>
-      <table><thead><tr><th>Kit</th><th>Modelo</th><th>Recebido em</th><th></th></tr></thead><tbody>${receivedRows}</tbody></table>
-      <h2>2. Em validação (${validating.length})</h2>
-      <table><thead><tr><th>Kit</th><th>Modelo</th><th>Desde</th><th>Resultado</th></tr></thead><tbody>${validatingRows}</tbody></table>`,
+      <div class="steps" aria-label="Passos da devolução">
+        <div class="step"><small>1 · Recebido</small><b>${received.length}</b></div>
+        <div class="step"><small>2 · Em validação</small><b>${validating.length}</b></div>
+        <div class="step"><small>3 · Disponível</small><b>✓</b></div>
+      </div>
+      <p class="meta">Só pode receber kits entregues por este ponto. Nenhum kit volta ao stock sem validação.</p>
+      <div class="cols">
+        <section class="col"><h2>Com clientes <span class="cnt">${withCustomer.length}</span></h2>
+          ${customerCards}
+          <form class="card" method="post" action="${p}/devolucoes" style="margin-top:10px">
+            ${formGuard(deps, ctx, "devolucoes")}<input type="hidden" name="intent" value="devolucao">
+            <strong>Receber por QR</strong><p class="meta">Leia o QR do kit devolvido.</p>
+            ${kitInput("kit-devolucao")}
+            <p><button type="submit" class="btn">Recebido</button></p>
+          </form>${QR_SCRIPT(p)}
+        </section>
+        <section class="col"><h2>1. Recebidos — por validar <span class="cnt">${received.length}</span></h2>${receivedCards}</section>
+        <section class="col"><h2>2. Em validação <span class="cnt">${validating.length}</span></h2>${validatingCards}</section>
+      </div>`,
+    { tab: "devolucoes", counts, subtitle: "Recebido → Em validação → Disponível (tudo OK) ou Não conforme." },
   );
 }
 
 // --- Kits em stock e histórico ------------------------------------------------------------------------
 
 export async function renderHistory(db: PrismaClient, ctx: PartnerContext): Promise<RawHtml> {
-  const rows = await partnerHistory(db, ctx);
+  const [rows, counts] = await Promise.all([partnerHistory(db, ctx), partnerNavCounts(db, ctx)]);
   const body = rows.length
-    ? rows.map(
-        (m) => html`<tr><td>${formatLisbon(m.occurredAt)}</td><td>${m.serial}</td>
-          <td>${m.fromStatus ? KIT_STATUS_PT[m.fromStatus] : "—"} → ${KIT_STATUS_PT[m.toStatus]}</td>
-          <td>${m.reason}</td><td>${MOVEMENT_ACTOR_PT[m.actorType]}</td></tr>`,
-      )
-    : [html`<tr><td colspan="5">Sem movimentos.</td></tr>`];
+    ? html`<ol class="tl">${rows.map(
+        (m) => html`<li><div class="row"><span class="kit mono">${m.serial}</span>
+          <span class="meta">${m.fromStatus ? KIT_STATUS_PT[m.fromStatus] : "—"} → </span>${statusPill(m.toStatus)}</div>
+          <div class="meta">${formatLisbon(m.occurredAt)} · ${MOVEMENT_ACTOR_PT[m.actorType]} · ${m.reason}</div></li>`,
+      )}</ol>`
+    : empty("Sem movimentos.");
   return layout(
     ctx,
     "Histórico",
-    html`<table><thead><tr><th>Data</th><th>Kit</th><th>Estado</th><th>Motivo</th><th>Origem</th></tr></thead><tbody>${body}</tbody></table>
-      <p><small>Últimos 100 movimentos deste ponto.</small></p>`,
+    html`<section class="card">${body}</section><p><small>Últimos 100 movimentos deste ponto.</small></p>`,
+    { tab: "historico", counts, subtitle: "Entregas, devoluções e validações registadas neste ponto." },
   );
 }
 
@@ -168,29 +209,32 @@ export async function renderKits(db: PrismaClient, ctx: PartnerContext, url: URL
     q: url.searchParams.get("q") ?? undefined,
     status: url.searchParams.get("estado") ?? undefined,
   });
-  const kits = await partnerKits(db, ctx, query);
-  const options = KIT_STATUSES.filter((s) => s !== "HELD" && s !== "IN_TRANSIT").map(
-    (s) => html`<option value="${s}"${raw(query.status === s ? " selected" : "")}>${KIT_STATUS_PT[s]}</option>`,
+  const [kits, summary, counts] = await Promise.all([partnerKits(db, ctx, query), partnerSummary(db, ctx), partnerNavCounts(db, ctx)]);
+  const p = ctx.pathPrefix;
+  const shown: KitStatus[] = ["AVAILABLE", "RESERVED", "HANDED_OVER", "RETURN_RECEIVED", "RETURNED_PENDING_INSPECTION", "UNAVAILABLE"];
+  // Os indicadores são também os filtros (tocar num estado filtra a lista).
+  const tiles = shown.map(
+    (s) => html`<a class="kpi${query.status === s ? " hot" : ""}" href="${p}/kits?estado=${s}"${raw(query.status === s ? ' aria-current="true"' : "")}><span>${KIT_STATUS_PT[s]}</span><b>${summary.counts[s]}</b></a>`,
   );
-  const available = kits.filter((k) => k.status === "AVAILABLE").length;
-  const rows = kits.length
-    ? kits.map(
-        (k) => html`<tr><td>${k.serial}${k.isTest ? raw(' <span class="tag">TESTE</span>') : raw("")}</td>
-          <td>${k.model}</td><td>${KIT_STATUS_PT[k.status]}</td>
-          <td>${KIT_CONDITION_PT[k.condition]}</td><td>${formatLisbon(k.updatedAt)}</td></tr>`,
-      )
-    : [html`<tr><td colspan="5">Sem resultados.</td></tr>`];
+  const list = kits.length
+    ? html`<div class="grid">${kits.map(
+        (k) => html`<div class="card"><div class="row"><span class="kit mono">${k.serial}</span>${k.isTest ? raw('<span class="tag">TESTE</span>') : raw("")}
+          <span class="grow meta">${k.model} · ${KIT_CONDITION_PT[k.condition]} · ${formatLisbon(k.updatedAt)}</span>${statusPill(k.status)}</div></div>`,
+      )}</div>`
+    : empty("Sem resultados.");
   return layout(
     ctx,
     "Kits em stock",
-    html`<p>Disponíveis nesta lista: <strong>${available}</strong></p>
-      <form method="get" action="${ctx.pathPrefix}/kits">
-        <label>Série <input name="q" maxlength="40" value="${query.q ?? ""}"></label>
-        <label>Estado <select name="estado"><option value="">Todos</option>${options}</select></label>
-        <button type="submit">Pesquisar</button>
+    html`<div class="kpis">${tiles}</div>
+      <form method="get" action="${p}/kits" class="inline" style="margin-top:12px">
+        <label class="sr" for="q">Série</label><input type="text" id="q" name="q" maxlength="40" value="${query.q ?? ""}" placeholder="Procurar série (ex.: PT-ROL-00001)">
+        ${query.status ? html`<input type="hidden" name="estado" value="${query.status}">` : ""}
+        <button type="submit" class="btn ghost">Pesquisar</button>
       </form>
-      <table><thead><tr><th>Série</th><th>Modelo</th><th>Estado</th><th>Condição</th><th>Atualizado</th></tr></thead>
-      <tbody>${rows}</tbody></table>
+      <h2>${query.status ? KIT_STATUS_PT[query.status] : "Todos os kits"} <span class="cnt">${kits.length}</span>
+        ${query.status || query.q ? html`<a href="${p}/kits" class="meta" style="font-weight:600">limpar filtro</a>` : ""}</h2>
+      ${list}
       ${kits.length === KIT_PAGE_SIZE ? html`<p><small>Mostrados os primeiros ${KIT_PAGE_SIZE}. Refine a pesquisa.</small></p>` : raw("")}`,
+    { tab: "kits", counts, subtitle: `Total de kits atribuídos a este ponto: ${summary.total}` },
   );
 }

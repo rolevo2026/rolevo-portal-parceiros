@@ -134,3 +134,13 @@ export async function markAlertsRead(db: PrismaClient, ctx: Scope) {
     data: { readAt: new Date() },
   });
 }
+
+/** Contadores da navegação: pedidos por entregar e devoluções por tratar (recebidas + em validação). */
+export async function partnerNavCounts(db: PrismaClient, ctx: Scope) {
+  const [pedidos, devolucoes, comClientes] = await Promise.all([
+    db.reservation.count({ where: { shopId: ctx.shopId, partnerId: ctx.partnerId, status: "READY_FOR_HANDOVER" } }),
+    db.kit.count({ where: { shopId: ctx.shopId, partnerId: ctx.partnerId, status: { in: ["RETURN_RECEIVED", "RETURNED_PENDING_INSPECTION"] } } }),
+    db.reservation.count({ where: { shopId: ctx.shopId, partnerId: ctx.partnerId, status: "HANDED_OVER" } }),
+  ]);
+  return { pedidos, devolucoes, comClientes };
+}

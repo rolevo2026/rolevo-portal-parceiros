@@ -20,10 +20,24 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Referrer-Policy": "same-origin",
 };
 
+/**
+ * Primeira linha de todas as respostas do portal: diz à Shopify para NÃO usar o layout do tema
+ * (sem o menu "Início · Catálogo · …" da loja). É a única diretiva Liquid emitida pela app; todo o
+ * conteúdo dinâmico continua escapado (liquid-safe), por isso nunca pode gerar outra.
+ */
+export const LAYOUT_NONE = "{% layout none %}";
+
+function documentShell(inner: string): string {
+  return `${LAYOUT_NONE}<!doctype html><html lang="pt-PT"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#4f46e5">
+<title>Portal de parceiros ROLEVO</title></head><body style="margin:0;background:#f6f6fb">${inner}</body></html>`;
+}
+
 export function liquidResponse(body: RawHtml, status = 200, correlationId?: string): Response {
   const headers = new Headers(SECURITY_HEADERS);
   if (correlationId) headers.set("X-Correlation-Id", correlationId);
-  return new Response(body.html, { status, headers });
+  return new Response(documentShell(body.html), { status, headers });
 }
 
 // Estilo do portal: mobile-first (uso ao balcão), isolado em .rlv para não colidir com o tema.
@@ -34,7 +48,12 @@ const STYLE = raw(`<style>
 max-width:1120px;margin:0 auto 96px;padding:0 14px;color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif}
 .rlv *{box-sizing:border-box}
 .rlv a{color:inherit}
-.rlv .top{margin:16px 0 18px;border-radius:20px;padding:18px 18px 14px;color:#fff;
+.rlv .bar{display:flex;align-items:center;justify-content:space-between;padding:14px 2px 0}
+.rlv .logo{font:italic 900 22px/1 system-ui,sans-serif;letter-spacing:-.02em;text-decoration:none;border:2px solid var(--ink);border-radius:10px;padding:4px 10px}
+.rlv .logo span{color:var(--brand)}
+.rlv .links{display:flex;gap:16px;font-size:14px;font-weight:600}
+.rlv .links a{text-decoration:none;color:var(--muted)}
+.rlv .top{margin:12px 0 18px;border-radius:20px;padding:18px 18px 14px;color:#fff;
 background:radial-gradient(120% 140% at 0% 0%,#a855f7 0%,var(--brand) 35%,var(--brand2) 70%,#111827 100%);
 box-shadow:0 10px 30px -12px rgba(79,70,229,.55)}
 .rlv .top-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -158,7 +177,9 @@ export function layout(ctx: PartnerContext | null, title: string, content: RawHt
     ? html`<span class="chip-pt"><i></i>Ponto: <strong>${ctx.partnerName}</strong> (${ctx.partnerCode})</span>`
     : raw("");
   return html`${STYLE}<div class="rlv">
-    <header class="top"><div class="top-row"><span class="brand">ROLEVO · Parceiros</span>${chip}</div>
+    <div class="bar"><a class="logo" href="/" aria-label="ROLEVO — ir para a loja">ROL<span>EVO</span></a>
+      <span class="links"><a href="/">Loja</a>${ctx ? raw('<a href="/account/logout">Sair</a>') : raw("")}</span></div>
+    <header class="top"><div class="top-row"><span class="brand">Portal de parceiros</span>${chip}</div>
       <h1>${title}</h1>${opts.subtitle ? html`<p>${opts.subtitle}</p>` : ""}${nav}</header>
     ${content}</div>`;
 }

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { revokePartnerUser, setPartnerStatus } from "../../app/lib/admin.server";
 import { seedDev } from "../../app/lib/seed.server";
 import { renderKits, renderOrders } from "../../app/portal/pages.server";
-import { errorPage, handlePortal, type PortalDeps } from "../../app/portal/portal.server";
+import { errorPage, handlePortal, type PortalDeps, LAYOUT_NONE } from "../../app/portal/portal.server";
 import { testDb, uniqueShop } from "../helpers/db";
 import { authenticateWith, installSession, signedProxyRequest, TEST_SECRET } from "../helpers/proxy";
 
@@ -183,8 +183,11 @@ describe("revogação imediata", () => {
     const p1 = await db.partner.findFirstOrThrow({ where: { code: "PT-TESTE-01", shop: { domain: SHOP } } });
     await db.partner.update({ where: { id: p1.id }, data: { publicName: "Ponto {{ shop.name }} {% layout none %}" } });
     const body = await (await summary(signedProxyRequest("/proxy/parceiros", { shop: SHOP, customerId: C1 }))).text();
-    expect(body).not.toContain("{{");
-    expect(body).not.toContain("{%");
+    // A única diretiva Liquid é a da própria app, na primeira posição; nenhuma vem dos dados.
+    expect(body.startsWith(LAYOUT_NONE)).toBe(true);
+    const rest = body.slice(LAYOUT_NONE.length);
+    expect(rest).not.toContain("{{");
+    expect(rest).not.toContain("{%");
     await db.partner.update({ where: { id: p1.id }, data: { publicName: "Parceiro Teste 01" } });
   });
 

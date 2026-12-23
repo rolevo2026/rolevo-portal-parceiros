@@ -65,7 +65,12 @@ const DENY_MESSAGE: Record<number, string> = {
 
 export function errorPage(status: number, correlationId: string): Response {
   const msg = DENY_MESSAGE[status] ?? DENY_MESSAGE[403];
-  const login = status === 401 ? html`<p><a href="/account/login">Iniciar sessão</a></p>` : raw("");
+  // Contas de cliente novas: /customer_authentication/login aceita return_to (caminho relativo da loja),
+  // para o parceiro voltar ao portal depois do login em vez de ficar na área de cliente da Shopify.
+  const login =
+    status === 401
+      ? html`<p><a href="/customer_authentication/login?return_to=%2Fapps%2Fparceiros">Iniciar sessão</a></p>`
+      : raw("");
   return liquidResponse(
     layout(null, "Portal de parceiros ROLEVO", html`<div class="msg"><p>${msg}</p>${login}<p><small>Ref.: ${correlationId}</small></p></div>`),
     status,

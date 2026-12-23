@@ -28,7 +28,10 @@ describe("parseKitRef — extrai o ID de qualquer QR", () => {
 describe("transições do kit", () => {
   it("devolução nunca passa diretamente a disponível", () => {
     expect(canTransition("HANDED_OVER", "AVAILABLE")).toBe(false);
-    expect(canTransition("HANDED_OVER", "RETURNED_PENDING_INSPECTION")).toBe(true);
+    expect(canTransition("HANDED_OVER", "RETURNED_PENDING_INSPECTION")).toBe(false);
+    expect(canTransition("HANDED_OVER", "RETURN_RECEIVED")).toBe(true);
+    expect(canTransition("RETURN_RECEIVED", "AVAILABLE")).toBe(false);
+    expect(canTransition("RETURN_RECEIVED", "RETURNED_PENDING_INSPECTION")).toBe(true);
     expect(canTransition("RETURNED_PENDING_INSPECTION", "AVAILABLE")).toBe(true);
   });
   it("abatido é final; entregue não pode ser abatido nem cativado", () => {

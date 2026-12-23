@@ -40,6 +40,13 @@ const isKeyViolation = (e: unknown, field: string) => {
 
 const idemKey = z.string().uuid();
 
+/** Nome a apresentar ao parceiro: texto simples, até 200 caracteres; vazio => null. */
+export function cleanName(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  return t.length ? t : null;
+}
+
 // --- primitivas ------------------------------------------------------------------------------
 
 async function lockKitBySerial(tx: Tx, shopId: string, serial: string) {
@@ -177,6 +184,7 @@ export interface CreateReservationInput {
   orderName: string;
   kitModel: string;
   partnerCode?: string | null;
+  customerName?: string | null;
   shopifyOrderGid?: string | null;
   lineItemRef?: string | null;
   source: "WEBHOOK" | "MANUAL";
@@ -201,6 +209,7 @@ export async function createReservation(db: PrismaClient, actor: OpActor, input:
           source: input.source,
           idempotencyKey: input.idempotencyKey,
           orderName: input.orderName,
+          customerName: cleanName(input.customerName),
           shopifyOrderGid: input.shopifyOrderGid ?? null,
           lineItemRef: input.lineItemRef ?? null,
           kitModel: input.kitModel,
@@ -236,9 +245,28 @@ export async function assignReservationPartner(db: PrismaClient, actor: OpActor,
   return db.$transaction(async (tx) => {
     const r = await lockReservation(tx, actor.shopId, p.data.reservationId);
     if (!r) throw new OpError("NOT_FOUND");
-    if (r.status !== "PENDING_ASSIGNMENT") throw new OpError("INVALID_STATE");
+    if (r.status !== "PENDING_ASSIGNMENT" && r.status !== "READY_FOR_HANDOVER") throw new OpError("INVALID_STATE");
+    if (r.status === "READY_FOR_HANDOVER") {
+      // Reatribuição: liberta o kit no parceiro anterior e avisa-o. Se o novo parceiro não tiver
+      // stock, o erro abaixo anula toda a transação e o pedido fica como estava.
+      if (r.partnerId === p.data.partnerId) throw new OpError("VALIDATION", "mesmo parceiro");
+      const b = await activeBindingOfReservation(tx, r.id);
+      if (b) {
+        const kit = await lockKitById(tx, actor.shopId, b.kitId);
+        await releaseBinding(tx, b.id);
+        if (kit) await moveKit(tx, actor, kit, "AVAILABLE", `Pedido reatribuído: ${p.data.reason}`, { reservationId: r.id });
+      }
+      const previous = await tx.partner.findUniqueOrThrow({ where: { id: r.partnerId! } });
+      await enqueuePartnerNotification(tx, {
+        shopId: actor.shopId,
+        partner: previous,
+        reservationId: r.id,
+        ...deliveryCancelledText(r),
+        dedupeBase: `reassign:${r.id}:${previous.id}:${actor.correlationId}`,
+      });
+    }
     const updated = await assignAndNotify(tx, actor, r.id, p.data.partnerId, "Parceiro inválido");
-    await audit(tx, actor, "reservation.partner_assigned", "Reservation", r.id, { partnerId: p.data.partnerId, status: updated.status }, p.data.reason);
+    await audit(tx, actor, r.status === "READY_FOR_HANDOVER" ? "reservation.partner_reassigned" : "reservation.partner_assigned", "Reservation", r.id, { partnerId: p.data.partnerId, status: updated.status, previousPartnerId: r.partnerId }, p.data.reason);
     if (updated.status !== "READY_FOR_HANDOVER") throw new OpError("NO_STOCK", updated.exceptionReason ?? undefined);
     return updated;
   });
@@ -320,32 +348,45 @@ function requireKey(key: unknown): string {
   return k.data;
 }
 
-/** Entrega ao cliente. Aceita o kit cativo ou outro kit disponível do mesmo modelo no ponto (troca). */
+/**
+ * Entrega ao cliente. Sem kit indicado, entrega o kit cativo do pedido (1 clique).
+ * Com kit indicado (QR), aceita o cativo ou outro kit disponível do mesmo modelo no ponto (troca).
+ */
 export async function confirmHandover(
   db: PrismaClient,
   actor: PartnerActor,
   input: { reservationId: string; kitRef: unknown; idempotencyKey: unknown },
 ): Promise<OpOutcome> {
   const key = requireKey(input.idempotencyKey);
-  const parsed = parseKitRef(input.kitRef);
-  if (!parsed) throw new OpError("INVALID_KIT_ID");
+  const given = typeof input.kitRef === "string" && input.kitRef.trim() !== "";
+  const parsedRef = given ? parseKitRef(input.kitRef) : null;
+  if (given && !parsedRef) throw new OpError("INVALID_KIT_ID");
   if (!z.string().uuid().safeParse(input.reservationId).success) throw new OpError("NOT_FOUND");
   const prior = await priorOperation(db, actor.shopId, key);
-  if (prior) return { status: "duplicate", serial: parsed.serial };
+  if (prior) {
+    const k = await db.kit.findUnique({ where: { id: prior.kitId }, select: { serial: true } });
+    return { status: "duplicate", serial: k?.serial ?? parsedRef?.serial ?? "" };
+  }
+  let parsed = parsedRef;
   try {
     return await db.$transaction(async (tx) => {
       const r = await lockReservation(tx, actor.shopId, input.reservationId, actor.partnerId);
       if (!r) throw new OpError("NOT_FOUND");
       if (r.status === "HANDED_OVER") {
-        // Repetição com outra chave (ex.: formulário reaberto) para o MESMO kit = já feito.
+        // Repetição com outra chave (ex.: formulário reaberto) = já feito, se for o mesmo kit
+        // ou se não foi indicado kit.
         const op = await tx.partnerOperation.findFirst({ where: { shopId: actor.shopId, reservationId: r.id, kind: "HANDOVER" } });
         const done = op ? await tx.kit.findUnique({ where: { id: op.kitId }, select: { serial: true } }) : null;
-        if (done?.serial === parsed.serial) return { status: "duplicate", serial: parsed.serial } as OpOutcome;
+        if (done && (!parsed || done.serial === parsed.serial)) return { status: "duplicate", serial: done.serial } as OpOutcome;
         throw new OpError("INVALID_STATE");
       }
       if (r.status !== "READY_FOR_HANDOVER") throw new OpError("INVALID_STATE");
       const binding = await activeBindingOfReservation(tx, r.id);
       if (!binding) throw new OpError("INVALID_STATE");
+      if (!parsed) {
+        const bound = await tx.kit.findUniqueOrThrow({ where: { id: binding.kitId }, select: { serial: true } });
+        parsed = { serial: bound.serial } as NonNullable<typeof parsed>;
+      }
       const scanned = await lockKitBySerial(tx, actor.shopId, parsed.serial);
       if (!scanned || scanned.partnerId !== actor.partnerId || scanned.model !== r.kitModel) throw new OpError("KIT_NOT_AVAILABLE");
 
@@ -370,13 +411,13 @@ export async function confirmHandover(
       return { status: "done", serial: kit.serial } as OpOutcome;
     });
   } catch (e) {
-    if (isKeyViolation(e, "idempotencyKey")) return { status: "duplicate", serial: parsed.serial };
+    if (isKeyViolation(e, "idempotencyKey")) return { status: "duplicate", serial: parsed?.serial ?? "" };
     if (isUniqueViolation(e)) throw new OpError("KIT_NOT_AVAILABLE"); // corrida noutro recurso (ex.: kit)
     throw e;
   }
 }
 
-/** Receção de devolução: só no ponto que entregou. O kit fica a aguardar inspeção (nunca disponível já). */
+/** Passo 1 da devolução: kit recebido no ponto que o entregou. Fica "Devolução recebida" (nunca disponível já). */
 export async function receiveReturn(
   db: PrismaClient,
   actor: PartnerActor,
@@ -396,7 +437,7 @@ export async function receiveReturn(
       const r = await lockReservation(tx, actor.shopId, binding.reservationId, actor.partnerId);
       if (!r || r.status !== "HANDED_OVER") throw new OpError("INVALID_STATE");
       await releaseBinding(tx, binding.id);
-      await moveKit(tx, actor, kit, "RETURNED_PENDING_INSPECTION", `Devolvido pelo cliente (encomenda ${r.orderName})`, { reservationId: r.id });
+      await moveKit(tx, actor, kit, "RETURN_RECEIVED", `Devolvido pelo cliente (encomenda ${r.orderName})`, { reservationId: r.id });
       await tx.reservation.update({ where: { id: r.id }, data: { status: "RETURNED", returnedAt: new Date() } });
       await tx.partnerOperation.create({
         data: { shopId: actor.shopId, partnerId: actor.partnerId, kind: "RETURN_RECEIVED", idempotencyKey: key, reservationId: r.id, kitId: kit.id, actorRef: actor.actorRef },
@@ -410,7 +451,36 @@ export async function receiveReturn(
   }
 }
 
-/** Inspeção após devolução: OK -> disponível; NOK -> indisponível com motivo obrigatório. */
+/** Passo 2 da devolução: o parceiro começa a validar o kit recebido ("Em validação"). */
+export async function startValidation(
+  db: PrismaClient,
+  actor: PartnerActor,
+  input: { kitRef: unknown; idempotencyKey: unknown },
+): Promise<OpOutcome> {
+  const key = requireKey(input.idempotencyKey);
+  const parsed = parseKitRef(input.kitRef);
+  if (!parsed) throw new OpError("INVALID_KIT_ID");
+  if (await priorOperation(db, actor.shopId, key)) return { status: "duplicate", serial: parsed.serial };
+  try {
+    return await db.$transaction(async (tx) => {
+      const kit = await lockKitBySerial(tx, actor.shopId, parsed.serial);
+      if (!kit || kit.partnerId !== actor.partnerId) throw new OpError("KIT_NOT_AVAILABLE");
+      if (kit.status === "RETURNED_PENDING_INSPECTION") return { status: "duplicate", serial: kit.serial } as OpOutcome;
+      if (kit.status !== "RETURN_RECEIVED") throw new OpError("KIT_NOT_AVAILABLE");
+      await moveKit(tx, actor, kit, "RETURNED_PENDING_INSPECTION", "Validação iniciada");
+      await tx.partnerOperation.create({
+        data: { shopId: actor.shopId, partnerId: actor.partnerId, kind: "VALIDATION_STARTED", idempotencyKey: key, kitId: kit.id, actorRef: actor.actorRef },
+      });
+      return { status: "done", serial: kit.serial } as OpOutcome;
+    });
+  } catch (e) {
+    if (isKeyViolation(e, "idempotencyKey")) return { status: "duplicate", serial: parsed.serial };
+    if (isUniqueViolation(e)) throw new OpError("KIT_NOT_AVAILABLE");
+    throw e;
+  }
+}
+
+/** Passo 3 da devolução: validado -> disponível no stock; não conforme -> indisponível (motivo obrigatório). */
 export async function inspectKit(
   db: PrismaClient,
   actor: PartnerActor,
@@ -433,7 +503,7 @@ export async function inspectKit(
         actor,
         kit,
         result === "OK" ? "AVAILABLE" : "UNAVAILABLE",
-        result === "OK" ? "Inspeção aprovada" : `Inspeção reprovada: ${reason}`,
+        result === "OK" ? "Validado: reposto em stock" : `Não conforme: ${reason}`,
       );
       if (result === "NOK") await tx.kit.update({ where: { id: kit.id }, data: { condition: "DAMAGED" } });
       await tx.partnerOperation.create({

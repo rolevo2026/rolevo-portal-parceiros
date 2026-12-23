@@ -5,7 +5,7 @@ import { importKitsCsv } from "../../app/lib/kit-import.server";
 import { dispatchPendingEmails, type Mailer } from "../../app/lib/notify.server";
 import { OpError } from "../../app/lib/op-error";
 import {
-  assignReservationPartner, cancelReservation, confirmHandover, createReservation, inspectKit, receiveReturn,
+  assignReservationPartner, cancelReservation, confirmHandover, createReservation, inspectKit, receiveReturn, startValidation,
   repairKit, type OpActor, type PartnerActor,
 } from "../../app/lib/ops.server";
 import { testDb, uniqueShop } from "../helpers/db";
@@ -181,8 +181,15 @@ describe("entrega, devolução e inspeção", () => {
     // Devolução noutro canal (ROL) => recusada; no canal de entrega (DCT) => aguarda inspeção
     await expect(receiveReturn(db, partnerActor(rol), { kitRef: reserved.serial, idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "KIT_NOT_AVAILABLE" });
     expect((await receiveReturn(db, dctActor, { kitRef: reserved.serial, idempotencyKey: randomUUID() })).status).toBe("done");
-    expect((await kit(reserved.serial)).status).toBe("RETURNED_PENDING_INSPECTION");
+    expect((await kit(reserved.serial)).status).toBe("RETURN_RECEIVED");
     expect((await db.reservation.findUniqueOrThrow({ where: { id: r.id } })).status).toBe("RETURNED");
+    // Passo 3 não pode saltar o passo 2
+    await expect(inspectKit(db, dctActor, { kitRef: reserved.serial, result: "OK", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "KIT_NOT_AVAILABLE" });
+    // Passo 2: validação só pelo próprio ponto; repetição = duplicado
+    await expect(startValidation(db, partnerActor(rol), { kitRef: reserved.serial, idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "KIT_NOT_AVAILABLE" });
+    expect((await startValidation(db, dctActor, { kitRef: reserved.serial, idempotencyKey: randomUUID() })).status).toBe("done");
+    expect((await startValidation(db, dctActor, { kitRef: reserved.serial, idempotencyKey: randomUUID() })).status).toBe("duplicate");
+    expect((await kit(reserved.serial)).status).toBe("RETURNED_PENDING_INSPECTION");
 
     // Não pode ser cativado nem entregue antes da inspeção
     const blocked = await newReservation("PT-DCT");
@@ -196,9 +203,9 @@ describe("entrega, devolução e inspeção", () => {
     expect((await kit(reserved.serial)).status).toBe("AVAILABLE");
 
     const moves = await db.stockMovement.findMany({ where: { kitId: reserved.id, reservationId: r.id }, orderBy: { id: "asc" } });
-    expect(moves.map((m) => m.toStatus)).toEqual(["RESERVED", "HANDED_OVER", "RETURNED_PENDING_INSPECTION"]);
+    expect(moves.map((m) => m.toStatus)).toEqual(["RESERVED", "HANDED_OVER", "RETURN_RECEIVED"]);
     const last = await db.stockMovement.findFirstOrThrow({ where: { kitId: reserved.id }, orderBy: { id: "desc" } });
-    expect(last).toMatchObject({ fromStatus: "RETURNED_PENDING_INSPECTION", toStatus: "AVAILABLE", reason: "Inspeção aprovada" });
+    expect(last).toMatchObject({ fromStatus: "RETURNED_PENDING_INSPECTION", toStatus: "AVAILABLE", reason: "Validado: reposto em stock" });
   });
 
   it("troca na entrega: o parceiro entrega outro kit disponível; o cativo é libertado", async () => {
@@ -209,10 +216,50 @@ describe("entrega, devolução e inspeção", () => {
     expect((await kit(otherSerial)).status).toBe("HANDED_OVER");
     expect((await kit(reserved.serial)).status).toBe("AVAILABLE");
     await receiveReturn(db, partnerActor(dct), { kitRef: otherSerial, idempotencyKey: randomUUID() });
+    await startValidation(db, partnerActor(dct), { kitRef: otherSerial, idempotencyKey: randomUUID() });
     await inspectKit(db, partnerActor(dct), { kitRef: otherSerial, result: "NOK", reason: "roda partida", idempotencyKey: randomUUID() });
     expect(await kit(otherSerial)).toMatchObject({ status: "UNAVAILABLE", condition: "DAMAGED" });
     await repairKit(db, admin, { kitId: (await kit(otherSerial)).id, reason: "roda substituída" });
     expect((await kit(otherSerial)).status).toBe("AVAILABLE");
+  });
+
+  it("entrega com 1 clique (sem QR) entrega o kit cativo; nome do cliente fica no pedido", async () => {
+    const { reservation: r } = await createReservation(db, admin, {
+      idempotencyKey: randomUUID(), orderName: "#5001", kitModel: MODEL, partnerCode: "PT-DCT", customerName: "  Ana\u0007  Silva ", source: "MANUAL",
+    });
+    expect(r.customerName).toBe("Ana Silva");
+    const reserved = (await db.reservationKit.findUniqueOrThrow({ where: { activeReservationId: r.id }, include: { kit: true } })).kit;
+    const out = await confirmHandover(db, partnerActor(dct), { reservationId: r.id, kitRef: "", idempotencyKey: randomUUID() });
+    expect(out).toEqual({ status: "done", serial: reserved.serial });
+    expect((await kit(reserved.serial)).status).toBe("HANDED_OVER");
+    // Novo clique (formulário reaberto) => já feito, sem nova operação
+    expect((await confirmHandover(db, partnerActor(dct), { reservationId: r.id, kitRef: null, idempotencyKey: randomUUID() })).status).toBe("duplicate");
+    expect(await db.partnerOperation.count({ where: { reservationId: r.id, kind: "HANDOVER" } })).toBe(1);
+    // Código inválido continua a ser recusado
+    const r2 = await newReservation("PT-DCT");
+    await expect(confirmHandover(db, partnerActor(dct), { reservationId: r2.id, kitRef: "lixo", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "INVALID_KIT_ID" });
+    await cancelReservation(db, admin, { reservationId: r2.id, reason: "limpeza do teste" });
+  });
+
+  it("reatribuição pela ROLEVO: liberta o kit no parceiro anterior; sem stock no novo não muda nada", async () => {
+    const r = await newReservation("PT-DCT");
+    const oldKit = (await db.reservationKit.findUniqueOrThrow({ where: { activeReservationId: r.id }, include: { kit: true } })).kit;
+    const moved = await assignReservationPartner(db, admin, { reservationId: r.id, partnerId: rol, reason: "cliente mudou de ponto" });
+    expect(moved).toMatchObject({ status: "READY_FOR_HANDOVER", partnerId: rol });
+    expect((await kit(oldKit.serial)).status).toBe("AVAILABLE");
+    const newKit = (await db.reservationKit.findUniqueOrThrow({ where: { activeReservationId: r.id }, include: { kit: true } })).kit;
+    expect(newKit.partnerId).toBe(rol);
+    // O parceiro anterior deixa de ver/entregar o pedido
+    await expect(confirmHandover(db, partnerActor(dct), { reservationId: r.id, kitRef: "", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // Mesmo parceiro: recusado
+    await expect(assignReservationPartner(db, admin, { reservationId: r.id, partnerId: rol, reason: "repetido" })).rejects.toMatchObject({ code: "VALIDATION" });
+    // Sem stock no destino: transação anulada, pedido continua no ROL com o mesmo kit
+    await db.kit.updateMany({ where: { shopId, partnerId: spz }, data: { status: "UNAVAILABLE" } });
+    await expect(assignReservationPartner(db, admin, { reservationId: r.id, partnerId: spz, reason: "teste" })).rejects.toMatchObject({ code: "NO_STOCK" });
+    await db.kit.updateMany({ where: { shopId, partnerId: spz }, data: { status: "AVAILABLE" } });
+    expect(await db.reservation.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ partnerId: rol, status: "READY_FOR_HANDOVER" });
+    expect((await kit(newKit.serial)).status).toBe("RESERVED");
+    await cancelReservation(db, admin, { reservationId: r.id, reason: "limpeza do teste" });
   });
 
   it("pedido entregue não pode ser cancelado; movimentos são append-only", async () => {

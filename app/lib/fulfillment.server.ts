@@ -1,7 +1,8 @@
 // Webhook fulfillments/create: quando uma encomenda é processada (fulfilled) no Shopify, cria
 // os pedidos "Para entrega" no parceiro escolhido (atributo da encomenda definido pelo mapa).
 //  - Idempotente por webhookId (receção) e por linha/unidade (pedido).
-//  - Não guarda o payload (contém dados pessoais); usa apenas IDs, quantidades e o atributo.
+//  - Não guarda o payload (contém dados pessoais); guarda apenas IDs, quantidades, o atributo e
+//    o nome do cliente (para o parceiro identificar quem levanta o kit).
 //  - Sem parceiro válido => fila de exceções (a ROLEVO decide); nunca atribui aleatoriamente.
 import type { PrismaClient } from "@prisma/client";
 import { log } from "./logger.server";
@@ -20,7 +21,7 @@ interface FulfillmentPayload {
 
 const ORDER_QUERY = `#graphql
   query RolevoOrderForFulfillment($id: ID!) {
-    order(id: $id) { id name customAttributes { key value } }
+    order(id: $id) { id name customAttributes { key value } customer { displayName } }
   }`;
 
 export async function processFulfillmentWebhook(
@@ -66,7 +67,11 @@ export async function processFulfillmentWebhook(
     const res = await args.graphql(ORDER_QUERY, { variables: { id: orderGid } });
     const body: any = await res.json();
     if (!res.ok || body?.errors?.length || !body?.data?.order) throw new Error("leitura da encomenda falhou");
-    const order = body.data.order as { name: string; customAttributes: { key: string; value: string | null }[] };
+    const order = body.data.order as {
+      name: string;
+      customAttributes: { key: string; value: string | null }[];
+      customer: { displayName: string | null } | null;
+    };
     const raw = order.customAttributes.find((a) => a.key === PARTNER_ATTRIBUTE_KEY)?.value?.trim().toUpperCase() ?? "";
     const partnerCode = /^[A-Z0-9][A-Z0-9-]{2,39}$/.test(raw) ? raw : null;
 
@@ -78,6 +83,7 @@ export async function processFulfillmentWebhook(
         await createReservation(db, actor, {
           idempotencyKey: `fulfillment:${p.id}:${li.id}:${unit}`,
           orderName: order.name,
+          customerName: order.customer?.displayName ?? null,
           kitModel: model,
           partnerCode,
           shopifyOrderGid: orderGid,

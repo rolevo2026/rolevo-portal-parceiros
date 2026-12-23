@@ -79,12 +79,26 @@ export async function partnerOrder(db: PrismaClient, ctx: Scope, id: string) {
 }
 
 export async function partnerReturnsQueue(db: PrismaClient, ctx: Scope) {
-  return db.kit.findMany({
-    where: { shopId: ctx.shopId, partnerId: ctx.partnerId, status: { in: ["HANDED_OVER", "RETURNED_PENDING_INSPECTION"] } },
-    orderBy: { serial: "asc" },
-    take: 300,
-    select: { serial: true, status: true, updatedAt: true },
-  });
+  const [withCustomer, kits] = await Promise.all([
+    // Kits com clientes: pedidos entregues por ESTE ponto (a devolução é feita no mesmo canal)
+    db.reservation.findMany({
+      where: { shopId: ctx.shopId, partnerId: ctx.partnerId, status: "HANDED_OVER" },
+      orderBy: [{ expectedReturnAt: "asc" }, { handedOverAt: "asc" }],
+      take: 300,
+      include: { bindings: { where: { active: true }, include: { kit: { select: { serial: true } } } } },
+    }),
+    db.kit.findMany({
+      where: { shopId: ctx.shopId, partnerId: ctx.partnerId, status: { in: ["RETURN_RECEIVED", "RETURNED_PENDING_INSPECTION"] } },
+      orderBy: { updatedAt: "asc" },
+      take: 300,
+      select: { serial: true, model: true, status: true, updatedAt: true },
+    }),
+  ]);
+  return {
+    withCustomer,
+    received: kits.filter((k) => k.status === "RETURN_RECEIVED"),
+    validating: kits.filter((k) => k.status === "RETURNED_PENDING_INSPECTION"),
+  };
 }
 
 export async function partnerHistory(db: PrismaClient, ctx: Scope) {

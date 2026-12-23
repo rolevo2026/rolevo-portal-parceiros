@@ -12,16 +12,21 @@
 
 **Produtos.** Produtos → variante Shopify → modelo de kit. Só estas linhas geram pedidos de entrega.
 
-**Pedidos.** Ao processar (fulfilled) uma encomenda de aluguer no Shopify, o BO cria o pedido "Para entrega" no parceiro escolhido pelo cliente e avisa-o por email e no portal. Sem parceiro identificado (até à Fase 3) ou sem stock, o pedido fica em **Exceções**: escolher o parceiro e atribuir. Também é possível criar um pedido manualmente e cancelar pedidos ainda não entregues (o kit volta a disponível).
+**Pedidos.** Ao processar (fulfilled) uma encomenda de aluguer no Shopify, o BO cria o pedido "Para entrega" no parceiro escolhido pelo cliente (atributo `rolevo_parceiro` da encomenda), guarda o nome do cliente e avisa o parceiro por email e no portal. Enquanto a escolha do parceiro no checkout não existir, os pedidos ficam em **Por atribuir**: a ROLEVO escolhe o parceiro e atribui. Um pedido "Para entrega" pode ser **mudado de parceiro** (o kit cativo volta a disponível no parceiro anterior, que é avisado). Também é possível criar um pedido manualmente (com o nome do cliente) e cancelar pedidos ainda não entregues.
 
 **Kits indisponíveis.** Depois de reparado: Kits → Reparado (com motivo). Abater: Abater (com motivo).
 
 ## Parceiros (site rolevo.eu → /apps/parceiros, com sessão iniciada)
 
-1. **Resumo:** pedidos para entrega, kits por estado e alertas.
-2. **Entregar:** Pedidos para entrega → encomenda → confirme o número da encomenda com o cliente → **Ler QR** do kit (caixa ou rodas) → Confirmar entrega. Pode entregar outro kit disponível do mesmo modelo: o sistema troca automaticamente.
-3. **Receber devolução:** Devoluções e inspeção → Ler QR → Registar devolução. Só aceita kits entregues por este ponto. O kit fica a aguardar inspeção (não fica disponível).
-4. **Inspecionar:** Aprovar (fica disponível) ou Reprovar com motivo (fica indisponível até a ROLEVO o reparar).
+Cada parceiro só vê os pedidos e kits do seu ponto.
+
+1. **Pedidos para entrega** (página inicial): encomendas com levantamento neste ponto, com o **nome do cliente**.
+2. **Entregar:** abrir a encomenda → confirmar que a pessoa é o cliente indicado e que refere o número da encomenda → **Confirmar entrega**. Se entregar outro kit do mesmo modelo, abrir "Vai entregar outro kit?" e ler o QR desse kit.
+3. **Devoluções**, em 3 passos:
+   - **Recebido:** na lista "Com clientes", botão Recebido na encomenda (ou ler o QR do kit). Só aceita kits entregues por este ponto.
+   - **Iniciar validação:** quando for verificar o kit.
+   - **Tudo OK — repor em stock** (fica disponível) ou **Não conforme** com motivo (fica indisponível até a ROLEVO reparar ou abater).
+4. **Kits em stock:** kits do ponto e respetivo estado.
 5. **Histórico:** últimos movimentos do ponto.
 
 Use sempre o botão **Ler QR** do portal: a câmara normal do telemóvel abre a página pública do kit, não o portal. Em caso de erro, indique à ROLEVO a referência mostrada.

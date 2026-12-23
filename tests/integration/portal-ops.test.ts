@@ -127,6 +127,9 @@ describe("devolução e inspeção pelo portal", () => {
     expect(ok.headers.get("Location")).toBe("/apps/parceiros/devolucoes?ok=recebido");
     const page = await (await handlePortal(signedProxyRequest("/proxy/parceiros/devolucoes", { shop: SHOP, customerId: C1 }), deps(), (ctx, url) => renderReturns(db, ctx, url, deps()))).text();
     expect(page).toContain("PT-DCT-00101");
+    expect(page).toContain("Iniciar validação");
+    const val = await returnsAction(post("/proxy/parceiros/devolucoes", C1, { _csrf: tok(dctUser), _idem: randomUUID(), intent: "validar", kit: "PT-DCT-00101" }), deps());
+    expect(val.headers.get("Location")).toContain("ok=validacao");
     const insp = await returnsAction(post("/proxy/parceiros/devolucoes", C1, { _csrf: tok(dctUser), _idem: randomUUID(), intent: "inspecao", kit: "PT-DCT-00101", resultado: "OK" }), deps());
     expect(insp.headers.get("Location")).toContain("ok=inspecao_ok");
     expect((await db.kit.findUniqueOrThrow({ where: { shopId_serial: { shopId, serial: "PT-DCT-00101" } } })).status).toBe("AVAILABLE");
@@ -135,7 +138,7 @@ describe("devolução e inspeção pelo portal", () => {
 
 describe("webhook fulfillments/create", () => {
   const gql = (attrs: { key: string; value: string }[]) => async () =>
-    Response.json({ data: { order: { id: "gid://shopify/Order/77", name: "#3001", customAttributes: attrs } } });
+    Response.json({ data: { order: { id: "gid://shopify/Order/77", name: "#3001", customAttributes: attrs, customer: { displayName: "Maria Teste" } } } });
 
   beforeAll(async () => {
     await db.productMapping.create({ data: { shopId, productGid: "gid://shopify/Product/1", variantGid: "gid://shopify/ProductVariant/500", kitModel: "M" } });
@@ -148,7 +151,7 @@ describe("webhook fulfillments/create", () => {
     expect(await processFulfillmentWebhook(db, args)).toBe("duplicate");
     const rs = await db.reservation.findMany({ where: { shopId, orderName: "#3001" } });
     expect(rs).toHaveLength(1);
-    expect(rs[0]).toMatchObject({ status: "READY_FOR_HANDOVER", source: "WEBHOOK", shopifyOrderGid: "gid://shopify/Order/77" });
+    expect(rs[0]).toMatchObject({ status: "READY_FOR_HANDOVER", source: "WEBHOOK", shopifyOrderGid: "gid://shopify/Order/77", customerName: "Maria Teste" });
     // novo webhookId para o mesmo fulfillment (reentrega) também não duplica
     expect(await processFulfillmentWebhook(db, { ...args, webhookId: "wh-1b" })).toBe("processed");
     expect(await db.reservation.count({ where: { shopId, orderName: "#3001" } })).toBe(1);

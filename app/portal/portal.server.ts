@@ -48,7 +48,7 @@ const STYLE = raw(`<style>
 export function layout(ctx: PartnerContext | null, title: string, content: RawHtml): RawHtml {
   const p = ctx?.pathPrefix;
   const nav = ctx
-    ? html`<nav><a href="${p}">Resumo</a><a href="${p}/pedidos">Pedidos para entrega</a><a href="${p}/devolucoes">Devoluções e inspeção</a><a href="${p}/kits">Kits</a><a href="${p}/historico">Histórico</a></nav>
+    ? html`<nav><a href="${p}/pedidos">Pedidos para entrega</a><a href="${p}/devolucoes">Devoluções</a><a href="${p}/kits">Kits em stock</a><a href="${p}/historico">Histórico</a></nav>
         <p>Ponto: <strong>${ctx.partnerName}</strong> (${ctx.partnerCode})</p>`
     : raw("");
   return html`${STYLE}<div class="rlv"><h1>${title}</h1>${nav}${content}</div>`;
@@ -96,9 +96,10 @@ export function formGuard(deps: Pick<PortalDeps, "formSecret">, ctx: PartnerCont
 
 export const OK_PT: Record<string, string> = {
   entregue: "Entrega registada.",
-  recebido: "Devolução registada. O kit aguarda inspeção.",
-  inspecao_ok: "Inspeção aprovada. O kit está disponível.",
-  inspecao_nok: "Inspeção reprovada. O kit ficou indisponível.",
+  recebido: "Devolução recebida. Inicie a validação quando for verificar o kit.",
+  validacao: "Kit em validação.",
+  inspecao_ok: "Kit validado e reposto em stock (disponível).",
+  inspecao_nok: "Kit marcado como não conforme. Fica indisponível até a ROLEVO decidir (reparar ou abater).",
   duplicado: "Esta operação já tinha sido registada; nada foi repetido.",
   alertas: "Alertas marcados como lidos.",
 };

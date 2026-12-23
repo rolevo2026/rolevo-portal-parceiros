@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { revokePartnerUser, setPartnerStatus } from "../../app/lib/admin.server";
 import { seedDev } from "../../app/lib/seed.server";
-import { renderKits, renderSummary } from "../../app/portal/pages.server";
+import { renderKits, renderOrders } from "../../app/portal/pages.server";
 import { errorPage, handlePortal, type PortalDeps } from "../../app/portal/portal.server";
 import { testDb, uniqueShop } from "../helpers/db";
 import { authenticateWith, installSession, signedProxyRequest, TEST_SECRET } from "../helpers/proxy";
@@ -21,7 +21,7 @@ const state: { metafields: Record<string, string | null>; mode?: "ok" | "throw" 
 function deps(allowed = SHOP): PortalDeps {
   return { db, allowedShopDomain: allowed, authenticateProxy: authenticateWith(state), formSecret: "test-form-secret" };
 }
-const summary = (req: Request, d = deps()) => handlePortal(req, d, (ctx, url) => renderSummary(db, ctx, url, d));
+const summary = (req: Request, d = deps()) => handlePortal(req, d, (ctx, url) => renderOrders(db, ctx, url));
 const kits = (req: Request, d = deps()) => handlePortal(req, d, (ctx, url) => renderKits(db, ctx, url));
 const catchAll = (req: Request) => handlePortal(req, deps(), async (ctx) => errorPage(404, ctx.correlationId));
 
@@ -49,7 +49,7 @@ describe("acesso ao portal", () => {
     expect(res.headers.get("Content-Type")).toBe("application/liquid");
     expect(res.headers.get("Cache-Control")).toContain("no-store");
     expect(body).toContain("Parceiro Teste 01");
-    expect(body).toContain("<strong>3</strong>");
+    expect(body).toContain("Pedidos para entrega"); // página inicial = pedidos do próprio ponto
     expect(body).not.toContain("Parceiro Teste 02");
   });
 

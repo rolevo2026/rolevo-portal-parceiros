@@ -33,9 +33,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const fmt = (r: { createdAt: Date }) => formatLisbon(r.createdAt);
   return {
     denied: null,
-    exceptions: exceptions.map((r) => ({ id: r.id, orderName: r.orderName, kitModel: r.kitModel, reason: r.exceptionReason, at: fmt(r) })),
-    ready: ready.map((r) => ({ id: r.id, orderName: r.orderName, partner: r.partner?.code, kit: r.bindings[0]?.kit.serial, at: fmt(r) })),
-    recent: recent.map((r) => ({ id: r.id, orderName: r.orderName, partner: r.partner?.code ?? "—", status: RESERVATION_STATUS_PT[r.status], at: formatLisbon(r.updatedAt) })),
+    exceptions: exceptions.map((r) => ({ id: r.id, orderName: r.orderName, customer: r.customerName ?? "—", kitModel: r.kitModel, reason: r.exceptionReason, at: fmt(r) })),
+    ready: ready.map((r) => ({ id: r.id, orderName: r.orderName, customer: r.customerName ?? "—", partner: r.partner?.code, partnerId: r.partnerId, kit: r.bindings[0]?.kit.serial, at: fmt(r) })),
+    recent: recent.map((r) => ({ id: r.id, orderName: r.orderName, customer: r.customerName ?? "—", partner: r.partner?.code ?? "—", status: RESERVATION_STATUS_PT[r.status], at: formatLisbon(r.updatedAt) })),
     partners,
     models: models.map((m) => m.model),
     failedEmails,
@@ -47,6 +47,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 const manualSchema = z.object({
   orderName: z.string().trim().min(2).max(40),
   partnerCode: z.string().trim().toUpperCase().max(40).optional(),
+  customerName: z.string().trim().max(200).optional(),
   kitModel: z.string().trim().min(2).max(80),
 });
 
@@ -72,6 +73,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           orderName: d.data.orderName.startsWith("#") ? d.data.orderName : `#${d.data.orderName}`,
           kitModel: d.data.kitModel,
           partnerCode: d.data.partnerCode || null,
+          customerName: d.data.customerName || null,
           source: "MANUAL",
           noPartnerReason: "Criado manualmente sem parceiro",
         });
@@ -103,13 +105,13 @@ export default function Pedidos() {
           Falhas a rever: {data.failedEmails} email(s) não enviados · {data.failedHooks} webhook(s) com erro.
         </s-banner>
       )}
-      <s-section heading={`Exceções (${data.exceptions.length}) — a ROLEVO decide o parceiro`}>
+      <s-section heading={`Por atribuir (${data.exceptions.length}) — a ROLEVO escolhe o parceiro de levantamento`}>
         <table style={tableStyle}>
-          {head(["Encomenda", "Modelo", "Motivo", "Desde", "Atribuir / cancelar"])}
+          {head(["Encomenda", "Cliente", "Modelo", "Motivo", "Desde", "Atribuir / cancelar"])}
           <tbody>
             {data.exceptions.map((r) => (
               <tr key={r.id}>
-                <td style={cell}>{r.orderName}</td><td style={cell}>{r.kitModel}</td><td style={cell}>{r.reason}</td><td style={cell}>{r.at}</td>
+                <td style={cell}>{r.orderName}</td><td style={cell}>{r.customer}</td><td style={cell}>{r.kitModel}</td><td style={cell}>{r.reason}</td><td style={cell}>{r.at}</td>
                 <td style={cell}>
                   <Form method="post">
                     <input type="hidden" name="intent" value="assign" /><input type="hidden" name="reservationId" value={r.id} />
@@ -128,12 +130,17 @@ export default function Pedidos() {
       </s-section>
       <s-section heading={`Para entrega (${data.ready.length})`}>
         <table style={tableStyle}>
-          {head(["Encomenda", "Parceiro", "Kit cativo", "Desde", ""])}
+          {head(["Encomenda", "Cliente", "Parceiro", "Kit cativo", "Desde", "Mudar parceiro / cancelar"])}
           <tbody>
             {data.ready.map((r) => (
               <tr key={r.id}>
-                <td style={cell}>{r.orderName}</td><td style={cell}>{r.partner}</td><td style={cell}>{r.kit}</td><td style={cell}>{r.at}</td>
+                <td style={cell}>{r.orderName}</td><td style={cell}>{r.customer}</td><td style={cell}>{r.partner}</td><td style={cell}>{r.kit}</td><td style={cell}>{r.at}</td>
                 <td style={cell}>
+                  <Form method="post">
+                    <input type="hidden" name="intent" value="assign" /><input type="hidden" name="reservationId" value={r.id} />
+                    <select name="partnerId" required>{data.partners.filter((p) => p.id !== r.partnerId).map((p) => <option key={p.id} value={p.id}>{p.code} — {p.publicName}</option>)}</select>{" "}
+                    <input name="reason" placeholder="Motivo *" required minLength={3} /> <button type="submit">Mudar parceiro</button>
+                  </Form>
                   <Form method="post">
                     <input type="hidden" name="intent" value="cancel" /><input type="hidden" name="reservationId" value={r.id} />
                     <input name="reason" placeholder="Motivo *" required minLength={3} /> <button type="submit">Cancelar (liberta o kit)</button>
@@ -148,6 +155,7 @@ export default function Pedidos() {
         <Form method="post">
           <input type="hidden" name="intent" value="manual" /><input type="hidden" name="idem" value={data.idem} />
           <p><label>Encomenda * <input name="orderName" required placeholder="#1001" /></label></p>
+          <p><label>Cliente (nome) <input name="customerName" maxLength={200} placeholder="Nome de quem levanta" /></label></p>
           <p><label>Parceiro <select name="partnerCode"><option value="">(sem parceiro → exceção)</option>{data.partners.map((p) => <option key={p.id} value={p.code}>{p.code}</option>)}</select></label></p>
           <p><label>Modelo * <select name="kitModel" required>{data.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label></p>
           <button type="submit">Criar pedido</button>
@@ -155,8 +163,8 @@ export default function Pedidos() {
       </s-section>
       <s-section heading="Últimos pedidos concluídos ou cancelados">
         <table style={tableStyle}>
-          {head(["Encomenda", "Parceiro", "Estado", "Atualizado"])}
-          <tbody>{data.recent.map((r) => <tr key={r.id}><td style={cell}>{r.orderName}</td><td style={cell}>{r.partner}</td><td style={cell}>{r.status}</td><td style={cell}>{r.at}</td></tr>)}</tbody>
+          {head(["Encomenda", "Cliente", "Parceiro", "Estado", "Atualizado"])}
+          <tbody>{data.recent.map((r) => <tr key={r.id}><td style={cell}>{r.orderName}</td><td style={cell}>{r.customer}</td><td style={cell}>{r.partner}</td><td style={cell}>{r.status}</td><td style={cell}>{r.at}</td></tr>)}</tbody>
         </table>
       </s-section>
     </s-page>

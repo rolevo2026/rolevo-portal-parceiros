@@ -166,7 +166,8 @@ enum KitStatus {
   HELD
   RESERVED
   HANDED_OVER
-  RETURNED_PENDING_INSPECTION
+  RETURN_RECEIVED // devolução recebida no ponto, ainda por validar
+  RETURNED_PENDING_INSPECTION // em validação
   UNAVAILABLE
   IN_TRANSIT
   RETIRED
@@ -258,7 +259,8 @@ model Reservation {
   status           ReservationStatus
   source           ReservationSource
   idempotencyKey   String
-  orderName        String // ex.: #1001 (referência mostrada ao parceiro; sem dados pessoais)
+  orderName        String // ex.: #1001
+  customerName     String? // nome a apresentar ao parceiro na entrega (sem email/telefone/morada)
   shopifyOrderGid  String?
   lineItemRef      String?
   kitModel         String
@@ -308,7 +310,7 @@ model PartnerOperation {
   id             String   @id @default(uuid()) @db.Uuid
   shopId         String   @db.Uuid
   partnerId      String   @db.Uuid
-  kind           String // HANDOVER | RETURN_RECEIVED | INSPECTION_OK | INSPECTION_NOK
+  kind           String // HANDOVER | RETURN_RECEIVED | VALIDATION_STARTED | INSPECTION_OK | INSPECTION_NOK
   idempotencyKey String
   reservationId  String?  @db.Uuid
   kitId          String   @db.Uuid

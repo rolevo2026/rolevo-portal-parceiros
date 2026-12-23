@@ -1,7 +1,7 @@
 // Ações (POST) do portal, partilhadas entre as rotas e os testes.
 import { markAlertsRead } from "../lib/partner-data.server";
 import { OpError } from "../lib/op-error";
-import { confirmHandover, inspectKit, receiveReturn } from "../lib/ops.server";
+import { confirmHandover, inspectKit, receiveReturn, startValidation } from "../lib/ops.server";
 import { handlePortalAction, partnerActor, type PortalDeps } from "./portal.server";
 
 export function handoverAction(request: Request, deps: PortalDeps, reservationId: string) {
@@ -31,6 +31,10 @@ export function returnsAction(request: Request, deps: PortalDeps) {
       if (form.get("intent") === "devolucao") {
         const r = await receiveReturn(deps.db, actor, { kitRef: form.get("kit"), idempotencyKey: form.get("_idem") });
         return r.status === "duplicate" ? "duplicado" : "recebido";
+      }
+      if (form.get("intent") === "validar") {
+        const r = await startValidation(deps.db, actor, { kitRef: form.get("kit"), idempotencyKey: form.get("_idem") });
+        return r.status === "duplicate" ? "duplicado" : "validacao";
       }
       if (form.get("intent") === "inspecao") {
         const result = form.get("resultado");
